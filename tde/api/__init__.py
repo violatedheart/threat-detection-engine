@@ -19,10 +19,18 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from tde.collect import Pipeline, replay
+from tde.collect import Pipeline
 from tde.collect.live import SyslogProtocol, follow_journal, tail_file
+from tde.collect.windows import follow_channel
 from tde.config import Settings, Source
-from tde.health import journal_active, monitored_tails, ready, silence_worker, snapshot
+from tde.health import (
+    journal_active,
+    monitored_tails,
+    ready,
+    silence_worker,
+    snapshot,
+    windows_channels,
+)
 from tde.intel import feed_worker
 from tde.investigate import (
     EXPORT_TYPES,
@@ -45,7 +53,7 @@ LOG = logging.getLogger(__name__)
 WEB = Path(__file__).resolve().parents[1] / "web"
 
 
-def create_app(config: Settings, demo_path: Path | None = None, demo_speed: float = 0) -> FastAPI:
+def create_app(config: Settings) -> FastAPI:
     validate_bind(config)
     security = Security(config)
     @asynccontextmanager
@@ -55,16 +63,16 @@ def create_app(config: Settings, demo_path: Path | None = None, demo_speed: floa
             sources = [asyncio.create_task(tail_file(tail, pipeline)) for tail in monitored_tails(pipeline)]
             if journal_active(pipeline):
                 sources.append(asyncio.create_task(follow_journal(config.journal, pipeline)))
+            for channel in windows_channels(pipeline):
+                sources.append(asyncio.create_task(follow_channel(channel, config.windows_events, pipeline)))
             if active_channels(config):
                 sources.append(asyncio.create_task(notification_worker(pipeline.store, config)))
                 if config.source_silent_minutes or any(tail.silent_minutes for tail in config.tails):
                     sources.append(asyncio.create_task(silence_worker(pipeline)))
-            if config.retention.enabled and not config.demo_mode:
+            if config.retention.enabled:
                 sources.append(asyncio.create_task(maintenance_worker(pipeline.store, config)))
-            if config.intel_daily_fetch and config.intel_feed_url and not config.demo_mode:
+            if config.intel_daily_fetch and config.intel_feed_url:
                 sources.append(asyncio.create_task(feed_worker(config)))
-            if demo_path:
-                sources.append(asyncio.create_task(replay(demo_path, pipeline, demo_speed)))
             transport = None
             try:
                 if config.syslog_port:

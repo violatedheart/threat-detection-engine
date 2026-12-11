@@ -8,7 +8,9 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-Source = Literal["auto", "auth", "web", "endpoint", "network", "zeek", "wazuh", "json", "syslog", "journal", "audit"]
+Source = Literal["auto", "auth", "web", "endpoint", "network", "zeek", "wazuh", "json", "syslog",
+                 "journal", "audit", "winevent"]
+OperatingSystem = Literal["linux", "windows", "macos"]
 
 
 class Tail(BaseModel):
@@ -17,6 +19,23 @@ class Tail(BaseModel):
     from_start: bool = False
     host: str | None = None
     silent_minutes: int | None = Field(None, ge=0, le=10080)
+    platforms: list[OperatingSystem] = Field(default_factory=list)
+
+
+class WindowsEvents(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    channels: list[str] = Field(default_factory=list, max_length=16)
+    history_hours: int = Field(24, ge=0, le=168)
+    poll_seconds: int = Field(15, ge=2, le=600)
+
+    @field_validator("channels")
+    @classmethod
+    def distinct_channels(cls, channels: list[str]) -> list[str]:
+        if any(not channel.strip() or len(channel) > 128 or "\x00" in channel for channel in channels):
+            raise ValueError("invalid Windows Event Log channel")
+        if len({channel.casefold() for channel in channels}) != len(channels):
+            raise ValueError("Windows Event Log channels must be unique")
+        return channels
 
 
 class Journal(BaseModel):
@@ -118,7 +137,6 @@ class Settings(BaseModel):
     host: str = "127.0.0.1"
     allow_remote: bool = False
     trusted_hosts: list[str] = Field(default_factory=list)
-    demo_mode: bool = False
     auth: Authentication = Field(default_factory=Authentication)
     retention: Retention = Field(default_factory=Retention)
     config_path: Path | None = Field(None, exclude=True)
@@ -144,6 +162,7 @@ class Settings(BaseModel):
     privileged_users: list[str] = Field(default_factory=lambda: ["root", "admin", "administrator"])
     tails: list[Tail] = Field(default_factory=list)
     journal: Journal = Field(default_factory=Journal)
+    windows_events: WindowsEvents = Field(default_factory=WindowsEvents)
     source_silent_minutes: int = Field(0, ge=0, le=10080)
     syslog_port: int = Field(0, ge=0, le=65535)
     enable_zeek: bool = False
@@ -173,6 +192,7 @@ def load_config(path: Path) -> Settings:
     data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
     if not isinstance(data, dict):
         raise ValueError("config.yaml must contain a mapping")
+    data.pop("demo_mode", None)
     for name, field in Settings.model_fields.items():
         key = f"TDE_{name.upper()}"
         if key in os.environ:

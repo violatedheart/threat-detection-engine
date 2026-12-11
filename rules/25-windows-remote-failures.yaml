@@ -1,0 +1,16 @@
+id: windows-remote-failures
+title: Repeated Windows remote logon failures
+description: Five failed network or Remote Desktop logons came from one address within five minutes.
+severity: high
+category: brute_force
+tags: [T1110]
+type: threshold
+logsource: winevent
+group_by: [host, src_ip]
+window: 300
+detection:
+  where:
+    event_action: windows_logon
+    outcome: failure
+    logon_type: {in: [3, 10]}
+  count: 5

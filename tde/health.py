@@ -20,13 +20,22 @@ def journal_fallback(pipeline: Pipeline, tail: Tail) -> bool:
             and tail.source == "auth" and not os.access(tail.path, os.R_OK))
 
 
+def platform_tails(pipeline: Pipeline) -> list[Tail]:
+    system = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    return [tail for tail in pipeline.config.tails if not tail.platforms or system in tail.platforms]
+
+
 def monitored_tails(pipeline: Pipeline) -> list[Tail]:
-    return [tail for tail in pipeline.config.tails if not journal_fallback(pipeline, tail)]
+    return [tail for tail in platform_tails(pipeline) if not journal_fallback(pipeline, tail)]
+
+
+def windows_channels(pipeline: Pipeline) -> list[str]:
+    return pipeline.config.windows_events.channels if sys.platform == "win32" else []
 
 
 def journal_active(pipeline: Pipeline) -> bool:
     config = pipeline.config
-    fallback = any(journal_fallback(pipeline, tail) for tail in config.tails)
+    fallback = any(journal_fallback(pipeline, tail) for tail in platform_tails(pipeline))
     return sys.platform.startswith("linux") and (config.journal.enabled or fallback)
 
 
@@ -38,6 +47,7 @@ def snapshot(pipeline: Pipeline) -> dict:
     }
     if journal_active(pipeline):
         configured["journald:" + ",".join(sorted(set(config.journal.units)))] = config.source_silent_minutes
+    configured.update({f"winevent:{channel}": config.source_silent_minutes for channel in windows_channels(pipeline)})
     with pipeline.store.connect() as db:
         current = {row["source"]: dict(row) for row in db.execute("SELECT * FROM source_health ORDER BY source")}
     now = utc_now()
@@ -48,6 +58,7 @@ def snapshot(pipeline: Pipeline) -> dict:
         last = datetime.fromisoformat(row["last_input"]) if row["last_input"] else pipeline.started
         limit = configured.get(name, 0)
         row["silent"] = bool(limit and now - last >= timedelta(minutes=limit))
+        row["issue"] = pipeline.source_issues.get(name)
         total = row["accepted"] + row["malformed"]
         row["parse_error_rate"] = round(row["malformed"] / total, 4) if total else 0
         sources.append(row)

@@ -8,12 +8,13 @@ from tde.detect import load_rules
 from tde.intel import Intel
 from tde.schema import Event
 from tde.score import priority, score_alert
+from tests.fixtures import write_intel
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_local_intel_and_score():
-    config = Settings(intel_dir=ROOT / "data/intel")
+def test_local_intel_and_score(tmp_path):
+    config = Settings(intel_dir=write_intel(tmp_path / "intel"))
     event = Event(src_ip="203.0.113.250", dst_domain="RENDEZVOUS.example.",
                   url="https://payload.example/fixture#ignored", file_hash="A" * 64)
     Intel(config).enrich(event)

@@ -35,7 +35,7 @@ def validate_bind(config: Settings) -> None:
     if not loopback(config.host):
         if not config.allow_remote:
             raise ValueError("set allow_remote explicitly to bind outside loopback")
-        if not config.auth.enabled and not config.demo_mode:
+        if not config.auth.enabled:
             raise ValueError("remote dashboard access requires login")
 
 
@@ -48,7 +48,7 @@ class Session:
 class Security:
     def __init__(self, config: Settings) -> None:
         self.config = config.auth
-        self.remote = not loopback(config.host) and not config.demo_mode
+        self.remote = not loopback(config.host)
         self.sessions: OrderedDict[bytes, Session] = OrderedDict()
         self.attempts: deque[tuple[float, str]] = deque()
         self.salt = b""

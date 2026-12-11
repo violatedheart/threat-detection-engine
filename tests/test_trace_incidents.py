@@ -2,9 +2,10 @@ import asyncio
 from pathlib import Path
 
 from tde.collect import Pipeline, replay
-from tde.collect.synthetic import generate
 from tde.config import load_config
 from tde.investigate import detail, timeline
+from tests.fixtures import write_intel
+from tests.trace import generate
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +19,9 @@ def test_generate_ingest_and_correlate(tmp_path):
     config = load_config(ROOT / "config.yaml")
     config.database = tmp_path / "demo.db"
     config.dead_letter = tmp_path / "dead.ndjson"
+    config.intel_dir = write_intel(tmp_path / "intel")
+    config.assets = {"edge-critical": 95, "admin-critical": 95}
+    config.baseline_hours = {"admin": [8, 18]}
 
     async def run():
         async with Pipeline(config) as pipeline:

@@ -1,0 +1,10 @@
+id: windows-service-install
+title: Windows service installed
+description: Windows recorded a newly installed service. Check the service name and installation path against approved software changes.
+severity: medium
+category: other
+tags: [T1543.003]
+type: match
+logsource: winevent
+group_by: [host, service_name]
+detection: {event_action: service_installed}

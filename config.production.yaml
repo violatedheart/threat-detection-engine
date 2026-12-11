@@ -2,10 +2,10 @@ host: 127.0.0.1
 allow_remote: false
 auth: {enabled: true, username: analyst}
 secrets_file: .env
-database: data/runtime/tde.sqlite3
-dead_letter: data/runtime/dead-letter.ndjson
+database: data/runtime/live/tde.sqlite3
+dead_letter: data/runtime/live/dead-letter.ndjson
 rules_dir: rules
-intel_dir: data/intel-local
+intel_dir: data/intel
 learning_days: 7
 source_silent_minutes: 60
 retention: {enabled: true, raw_days: 30, alert_days: 180, max_db_mb: 1024, backup_days: 7}
@@ -23,7 +23,12 @@ rule_overrides:
 admin_paths: [/admin]
 admin_agent_patterns: []
 tails:
-  - {path: /var/log/auth.log, source: auth, from_start: false}
+  - {path: /var/log/auth.log, source: auth, from_start: false, platforms: [linux]}
+  - {path: /var/log/system.log, source: syslog, from_start: false, platforms: [macos]}
+windows_events:
+  channels: [System, Microsoft-Windows-PowerShell/Operational]
+  history_hours: 24
+  poll_seconds: 15
 journal: {fallback_auth: true, units: [ssh.service, sshd.service, systemd-logind.service]}
 notifications:
   telegram: {enabled: false, min_priority: high}

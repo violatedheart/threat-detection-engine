@@ -12,7 +12,6 @@ import yaml
 
 from tde.api import create_app
 from tde.collect import Pipeline, bounded_lines, replay
-from tde.collect.synthetic import generate
 from tde.config import load_config
 from tde.detect import Detector, load_rules
 from tde.intel import Intel, update_feed
@@ -21,13 +20,12 @@ from tde.logging_utils import configure_logging
 from tde.maintenance import backup, maintain, restore
 from tde.notify import CHANNELS, active_channels, deliver
 from tde.parse import is_zeek_header, parse_line
-from tde.schema import utc_now
 from tde.security import password_hash
 from tde.service import manage
 from tde.store import Store
 from tde.tuning import tune_report
 
-SOURCES = "auto auth web endpoint network zeek wazuh json syslog journal audit".split()
+SOURCES = "auto auth web endpoint network zeek wazuh json syslog journal audit winevent".split()
 
 
 async def _replay(args, config) -> dict:
@@ -76,9 +74,6 @@ def main() -> int:
     run = commands.add_parser("run")
     run.add_argument("--host")
     run.add_argument("--port", type=int)
-    run.add_argument("--demo", action="store_true")
-    run.add_argument("--speed", type=playback_speed, default=2400)
-    run.add_argument("--seed", type=int, default=42)
     run.add_argument("--service", action="store_true")
     run.add_argument("--state-dir", type=Path)
     run.add_argument("--log-file", type=Path)
@@ -86,9 +81,6 @@ def main() -> int:
     service.add_argument("action", choices=["install", "uninstall"])
     service.add_argument("--scope", choices=["user", "system"], default="user")
     service.add_argument("--state-dir", type=Path)
-    generator = commands.add_parser("generate-data")
-    generator.add_argument("--seed", type=int, default=42)
-    generator.add_argument("--output", type=Path, default=Path("data/samples/demo.ndjson"))
     play = commands.add_parser("replay")
     play.add_argument("file", type=Path)
     play.add_argument("--speed", type=playback_speed, default=0)
@@ -134,36 +126,11 @@ def main() -> int:
             port = args.port or config.port
             if not 1 <= port <= 65535:
                 parser.error("--port must be between 1 and 65535")
-            demo_path = None
             if args.state_dir:
                 config.database = args.state_dir.resolve() / "tde.sqlite3"
                 config.dead_letter = args.state_dir.resolve() / "dead-letter.ndjson"
-            if args.demo:
-                config.demo_mode = True
-                config.auth.enabled = False
-                config.rule_overrides = {}
-                config.allowlist = []
-                config.suppressions = []
-                config.intel_dir = args.config.resolve().parent / "data" / "intel"
-                anchor = utc_now()
-                demo_dir = config.database.parent / anchor.strftime("demo-%Y%m%d-%H%M%S-%f")
-                config.database = demo_dir / "tde.sqlite3"
-                config.dead_letter = demo_dir / "dead-letter.ndjson"
-                config.tails = []
-                config.journal.enabled = False
-                config.journal.fallback_auth = False
-                config.syslog_port = 0
-                config.enable_remote_intel = False
-                config.intel_daily_fetch = False
-                for _, channel in active_channels(config):
-                    channel.enabled = False
-                demo_path = demo_dir / "demo.ndjson"
-                generate(demo_path, args.seed, anchor)
-                print(f"Demo data and investigation state: {demo_dir}", flush=True)
-            uvicorn.run(create_app(config, demo_path, args.speed), host=config.host, port=port, workers=1,
+            uvicorn.run(create_app(config), host=config.host, port=port, workers=1,
                         timeout_graceful_shutdown=8, limit_concurrency=64, access_log=False)
-        elif args.command == "generate-data":
-            print(f"Generated {generate(args.output, args.seed)} records at {args.output}")
         elif args.command == "password-hash":
             first, second = getpass("Dashboard password: "), getpass("Confirm password: ")
             if first != second:

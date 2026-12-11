@@ -1,4 +1,4 @@
-"""Generate repeatable, fictional telemetry for demonstrations and tests."""
+"""Generate repeatable, fictional telemetry inside regression tests."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -13,7 +13,7 @@ FAKE_HASH = "a" * 64
 
 
 def generate(path: Path, seed: int = 42, end: datetime = FIXED_END) -> int:
-    """Render one 24-hour lab trace. Only the demo startup supplies a live anchor."""
+    """Render a regression trace into a caller-provided temporary file."""
     random = Random(seed)
     start = end - timedelta(hours=23, minutes=48)
     trace: list[tuple[datetime, dict]] = []

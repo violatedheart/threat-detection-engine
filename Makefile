@@ -9,7 +9,7 @@ PYTHON ?= python3
 RUN := $(VENV)/bin/python
 endif
 
-.PHONY: setup test demo run lint install-service uninstall-service
+.PHONY: setup test run lint install-service uninstall-service
 
 setup:
 	$(PYTHON) -m venv $(VENV)
@@ -21,9 +21,6 @@ test:
 
 lint:
 	$(RUN) -m ruff check .
-
-demo:
-	$(RUN) -m tde run --demo
 
 run:
 	$(RUN) -m tde run

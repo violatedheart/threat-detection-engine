@@ -1,0 +1,10 @@
+id: windows-audit-cleared
+title: Windows Security log cleared
+description: Windows recorded a Security audit log clear. Verify the maintenance window and retain any available local evidence.
+severity: critical
+category: other
+tags: [T1070.001]
+type: match
+logsource: winevent
+group_by: [host]
+detection: {event_action: audit_log_cleared}

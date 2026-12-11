@@ -1,0 +1,13 @@
+id: windows-service-crashes
+title: Repeated Windows service crashes
+description: The same Windows service terminated unexpectedly at least three times within ten minutes.
+severity: medium
+category: other
+tags: []
+type: threshold
+logsource: winevent
+group_by: [host, service_name]
+window: 600
+detection:
+  where: {event_action: service_crash}
+  count: 3

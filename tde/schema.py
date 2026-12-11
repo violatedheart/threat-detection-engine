@@ -28,6 +28,12 @@ class Event(BaseModel):
     source_type: str = "generic"
     event_category: str = "other"
     event_action: str = "message"
+    event_code: int | None = None
+    event_provider: str | None = None
+    event_channel: str | None = None
+    record_id: int | None = None
+    logon_type: int | None = None
+    service_name: str | None = None
     outcome: str | None = None
     user: str | None = None
     src_ip: str | None = None

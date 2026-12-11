@@ -4,5 +4,4 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 data/runtime/
-data/samples/*.ndjson
 .env

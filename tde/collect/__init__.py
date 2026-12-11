@@ -59,6 +59,17 @@ class Pipeline:
         self.udp_dropped = 0
         self.changed = asyncio.Event()
         self.started = utc_now()
+        self.source_issues: dict[str, str] = {}
+
+    def record_source_issue(self, source: str, issue: str | None) -> None:
+        previous = self.source_issues.get(source)
+        if issue == previous:
+            return
+        if issue is None:
+            self.source_issues.pop(source, None)
+        else:
+            self.source_issues[source] = issue
+        self.notify()
 
     def initialize(self) -> None:
         self.store.initialize()

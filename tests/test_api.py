@@ -44,7 +44,7 @@ def test_api_investigation(tmp_path):
         assert "## Timeline" in markdown
         assert "&lt;img src=x&gt;" in markdown
         assert client.get("/api/stats?status=investigating").json()["total_alerts"] == 1
-        assert sum(rule["enabled"] for rule in client.get("/api/rules").json()) == 14
+        assert sum(rule["enabled"] for rule in client.get("/api/rules").json()) == 20
         assert client.get("/metrics").status_code == 404
         assert client.get("/").status_code == 200
         assert client.get("/").headers["content-security-policy"].startswith("default-src 'self'")

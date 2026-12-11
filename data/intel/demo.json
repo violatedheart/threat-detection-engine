@@ -1,6 +1,0 @@
-[
-  {"kind":"ip","value":"203.0.113.250","reputation":92,"feed":"Synthetic lab"},
-  {"kind":"domain","value":"rendezvous.example","reputation":82,"feed":"Synthetic lab"},
-  {"kind":"url","value":"https://payload.example/fixture","reputation":61,"feed":"Synthetic lab"},
-  {"kind":"hash","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reputation":76,"feed":"Synthetic lab"}
-]

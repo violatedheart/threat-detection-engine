@@ -26,10 +26,17 @@ def test_replay(tmp_path):
         database=tmp_path / "events.db", dead_letter=tmp_path / "rejected.ndjson",
         rules_dir=ROOT / "rules",
     )
+    auth = tmp_path / "auth.log"
+    auth.write_text(
+        "Dec 11 10:10:00 edge sshd[848]: Failed password for invalid user demo from 192.0.2.88 port 42351 ssh2\n"
+        "Dec 11 10:10:01 edge useradd[850]: new user: name=demo, UID=1011, GID=1011, home=/home/demo\n"
+        "invalid example record\n",
+        encoding="utf-8",
+    )
 
     async def run():
         async with Pipeline(config) as pipeline:
-            await replay(ROOT / "data/samples/auth.log", pipeline, 0, "auth")
+            await replay(auth, pipeline, 0, "auth")
         return pipeline.store.counts()
 
     assert asyncio.run(run()) == {"events": 2, "alerts": 1, "malformed": 1}

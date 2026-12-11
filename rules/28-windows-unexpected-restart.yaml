@@ -1,0 +1,10 @@
+id: windows-unexpected-restart
+title: Windows restarted without a clean shutdown
+description: Kernel-Power reported an unclean restart. Compare the event time with power, update, and reliability records.
+severity: medium
+category: other
+tags: []
+type: match
+logsource: winevent
+group_by: [host]
+detection: {event_action: unexpected_restart}

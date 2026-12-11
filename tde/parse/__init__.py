@@ -7,6 +7,7 @@ from ipaddress import ip_address
 
 from tde.config import Settings, Source
 from tde.parse.formats import network_json, parse_endpoint, parse_network, parse_web, wazuh_json
+from tde.parse.windows import parse_windows_xml
 from tde.schema import Event, utc_now
 
 SYSLOG = re.compile(
@@ -126,7 +127,9 @@ def parse_line(line: str, source: Source, config: Settings, received: datetime |
     raw = line.removesuffix("\n").removesuffix("\r")
     if len(raw.encode("utf-8")) > config.max_line_bytes:
         raise ValueError("record is too large")
-    if source == "journal":
+    if source == "winevent":
+        data = parse_windows_xml(raw)
+    elif source == "journal":
         data = parse_journal(raw)
     elif source == "audit" or (source == "auto" and raw.startswith("type=") and AUDIT_TIME.search(raw)):
         data = parse_audit(raw)

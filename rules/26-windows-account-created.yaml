@@ -1,0 +1,10 @@
+id: windows-account-created
+title: Windows account created
+description: Windows recorded creation of a user account. Verify its purpose and creator with the account owner.
+severity: medium
+category: other
+tags: [T1136]
+type: match
+logsource: winevent
+group_by: [host, user]
+detection: {event_action: account_created}

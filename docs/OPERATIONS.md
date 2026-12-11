@@ -43,12 +43,15 @@ $py = '.\.venv\Scripts\python.exe'
 Get-ScheduledTask -TaskName threat-detection-engine
 ```
 
-The install command starts the task and schedules it for the operator's logon with limited privileges. Remove it with `& $py -m tde --config config.local.yaml service uninstall`. In `config.local.yaml`, replace the Linux `tails` entries with file paths readable by the task account, such as nginx/Apache combined logs, local forwarded syslog, or Windows/Sysmon JSON exports. Use forward slashes in quoted YAML paths. Give the task account read access to the input files and write access to its runtime and backup directories. An export into a file remains subject to the exporter’s own cursor and permissions.
+The install command starts the task and schedules it for the operator's logon with limited privileges. Remove it with `& $py -m tde --config config.local.yaml service uninstall`. The Windows profile reads System and PowerShell Operational directly, under the running account. It persists a committed record cursor per channel. **Source health** reports channels that are unavailable or unreadable. Add Security or Sysmon explicitly when the channel is present and readable. For a file tail, use a readable path, a host label when needed, and the optional platform filter. [Windows Event Log query interface](https://learn.microsoft.com/en-us/windows/desktop/WES/querying-for-events)
 
 ```yaml
 tails:
-  - {path: 'C:/logs/access.log', source: web, host: web-lab}
-  - {path: 'C:/logs/sysmon.ndjson', source: endpoint}
+  - {path: 'C:/logs/access.log', source: web, host: web-lab, platforms: [windows]}
+windows_events:
+  channels: [System, Microsoft-Windows-PowerShell/Operational]
+  history_hours: 24
+  poll_seconds: 15
 journal: {enabled: false, fallback_auth: false}
 ```
 
@@ -60,7 +63,7 @@ Use `make setup` and the same password and production-config steps above. Use `m
 
 Set `from_start: true` before attaching a file if you want existing contents. After the first checkpoint, the cursor takes precedence. The collector holds open renamed files, identifies available uncompressed rotated generations, and checks the byte boundary for copy-truncate. A complete input record and its checkpoint commit together. Keep enough uncompressed rotations to cover expected downtime. Set `host` on a file tail if its format has no hostname. Optional Linux journal follow stores its cursor with each processed event and resumes with `--after-cursor`. [journalctl cursor and JSON options](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)
 
-Parser names include `auth`, `syslog`, `web`, `endpoint`, `json`, `journal`, `audit`, `network`, `zeek`, and `wazuh`. Zeek and Wazuh parsers require their config flags. For auditd file-change detections, configure your approved read-only ingestion of audit records keyed `tde_persistence` or `tde_ssh_keys`. Normalized endpoint input can also use `event_action: file_change` and `file_path`. Monitor a file only after you decide which actors and changes are expected.
+Parser names include `auth`, `syslog`, `web`, `endpoint`, `json`, `journal`, `audit`, `winevent`, `network`, `zeek`, and `wazuh`. The native Windows collector uses XML event records. Zeek and Wazuh parsers require their config flags. For auditd file-change detections, configure your approved read-only ingestion of audit records keyed `tde_persistence` or `tde_ssh_keys`. Normalized endpoint input can also use `event_action: file_change` and `file_path`.
 
 Watch the dead-letter count and inspect the NDJSON mirror locally. Protect it like the original logs. `/healthz` checks liveness and `/readyz` checks the worker and database. The authenticated `/api/health` and **Source health** panel include recent input, malformed-rate totals, queue depth, and database size. Set `source_silent_minutes` or a file's `silent_minutes` for expected frequent inputs. A silent source produces a notification only through enabled channels.
 

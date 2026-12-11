@@ -189,10 +189,10 @@ function renderHealth(data) {
     const item = element("li");
     item.append(element("strong", source.source.replace(/^file:/, "")),
       element("small", [
-        source.silent ? "Silent" : source.last_input ? "Receiving" : "Waiting for input",
+        source.issue || (source.silent ? "Silent" : source.last_input ? "Receiving" : "Waiting for input"),
         source.last_event ? displayTime(source.last_event) + " UTC" : "",
         (source.parse_error_rate * 100).toFixed(1) + "% parse errors",
-      ].filter(Boolean).join(" · "), source.silent ? "source-silent" : ""));
+      ].filter(Boolean).join(" · "), source.silent || source.issue ? "source-silent" : ""));
     return item;
   });
   byId("source-health").replaceChildren(...(rows.length ? rows : [element("li", "No input received yet.")]));

@@ -17,6 +17,19 @@ STEPS = {
               "Review nearby records before deciding whether to escalate or suppress."],
 }
 
+WINDOWS_STEPS = {
+    "service_installed": ["Open System in Event Viewer and look up the source record ID.",
+                          "Verify the service image path, signer, and installation time with approved changes."],
+    "service_crash": ["Review the service's recent crashes in System and Windows Reliability Monitor.",
+                      "Compare when they began with software updates and recent configuration changes."],
+    "unexpected_restart": ["Compare the timestamp with Reliability Monitor, update history, and power events.",
+                           "Look for preceding disk, driver, or bugcheck errors. Kernel-Power reports the restart, not its cause."],
+    "audit_log_cleared": ["Review the account and timestamp against authorized maintenance.",
+                          "Preserve other available Security records and endpoint evidence."],
+    "windows_logon": ["Verify the source address and logon type with the host owner.",
+                      "Check for a successful logon from the same address after the failures."],
+}
+
 
 def involved_fields(value) -> set[str]:
     if isinstance(value, dict):
@@ -32,8 +45,12 @@ def evidence(event: Event, rule: Rule) -> dict:
         observed = [item for item in values(event, field)[:8] if isinstance(item, (str, int, float, bool))]
         if observed:
             fields[field] = [value[:250] if isinstance(value, str) else value for value in observed]
+    if event.event_channel:
+        for field in ("event_channel", "event_provider", "event_code", "record_id", "service_name"):
+            if (value := getattr(event, field)) is not None:
+                fields[field] = [value]
     instant = bool(rule.type == "threshold" and rule._instant and rule._instant(event))
     return {"type": "immediate match" if instant else rule.type, "why": rule.description,
             "fields": fields, "group_by": rule.group_by,
             "threshold": None if instant else rule.detection.get("count"), "window_seconds": rule.window,
-            "recommended_steps": STEPS[rule.category]}
+            "recommended_steps": WINDOWS_STEPS.get(event.event_action, STEPS[rule.category])}
