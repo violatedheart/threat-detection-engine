@@ -1,7 +1,9 @@
 """Read dashboard data and manage the analyst workflow."""
 
 import json
+import re
 from datetime import datetime, timedelta
+from html import escape
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, model_validator
@@ -194,9 +196,54 @@ def patch_alert(store: Store, alert_id: str, patch: AlertPatch) -> dict | None:
 
 
 def report(store: Store, alert: dict, fmt: str) -> str:
-    payload = {"alert": alert, "timeline": timeline(store, alert)}
-    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    history = timeline(store, alert)
     if fmt == "json":
-        return body + "\n"
-    # Every record is rendered inside a literal code fence. JSON encodes embedded newlines.
-    return f"# Threat Detection Engine investigation\n\nAlert `{alert['id']}`\n\n```json\n{body}\n```\n"
+        return json.dumps({"alert": alert, "timeline": history}, ensure_ascii=False, indent=2) + "\n"
+
+    def literal(value: object) -> str:
+        visible = escape(" ".join(str(value).splitlines()), quote=False)
+        return re.sub(r"([\\`*_{}\[\]()#+.!|~-])", r"\\\1", visible)
+
+    def bullet(*parts: object) -> str:
+        return "- " + " · ".join(literal(value) for value in parts)
+
+    def section(title: str, rows: list[str]) -> list[str]:
+        return ["", f"## {title}", "", *(rows or ["None recorded."])]
+
+    summary = [
+        ("Alert", alert["id"]), ("Incident", alert["incident_id"]), ("Detection", alert["title"]),
+        ("Description", alert["description"]), ("First seen UTC", alert["ts"]),
+        ("Last seen UTC", alert["last_seen"]), ("Severity", alert["severity"].title()),
+        ("Priority", f"{alert['priority'].title()} {alert['score']}/100"),
+        ("Source IP", alert["src_ip"]), ("Host", alert["host"]), ("User", alert["user"]),
+        ("Occurrences", alert["occurrences"]), ("Status", alert["status"].replace("_", " ").title()),
+        ("ATT&CK", ", ".join(alert["tags"])),
+    ]
+    lines = ["# Threat Detection Engine investigation"]
+    lines.extend(section("Alert summary", [bullet(label, value) for label, value in summary if value]))
+    lines.extend(section("Status history", [
+        bullet(row["ts"], row["prior_status"], row["status"]) for row in alert["status_history"]
+    ]))
+    lines.extend(section("Analyst notes", [bullet(note["ts"], note["body"]) for note in alert["notes"]]))
+    lines.extend(section("Simulated response", [
+        bullet(action["ts"], action["type"], action["ip"]) for action in alert["actions"]
+    ]))
+    entries = []
+    for item in history["items"]:
+        data = item["data"]
+        match item["kind"]:
+            case "event":
+                entries.append(bullet(item["time"], data["source_type"], data["event_action"],
+                                      data["host"] or "unknown host"))
+            case "intel":
+                entries.append(bullet(item["time"], "Intel", data["value"], data["feed"],
+                                      f"{data['reputation']}/100"))
+            case "alert":
+                entries.append(bullet(item["time"], "Related alert", data["title"], item["id"]))
+    lines.extend(section("Timeline", entries))
+    if history["truncated"]:
+        lines += ["", "The timeline contains the nearest records to the alert timestamp."]
+    raw = [item["data"]["raw"] for item in history["items"] if item["kind"] == "event"]
+    # JSON encodes newlines, so raw evidence cannot close its Markdown code fence.
+    lines.extend(section("Raw events", ["```json", json.dumps(raw, indent=2), "```"]))
+    return "\n".join(lines) + "\n"

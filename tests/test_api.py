@@ -39,7 +39,10 @@ def test_api_investigation(tmp_path):
         assert body["actions"][0]["ip"] == "192.0.2.24"
         assert body["status_history"][0]["status"] == "investigating"
         assert client.get(path + "/report?format=json").json()["alert"]["status"] == "investigating"
-        assert client.get(path + "/report?format=md").text.startswith("# Threat Detection Engine")
+        markdown = client.get(path + "/report?format=md").text
+        assert markdown.startswith("# Threat Detection Engine")
+        assert "## Timeline" in markdown
+        assert "&lt;img src=x&gt;" in markdown
         assert client.get("/api/stats?status=investigating").json()["total_alerts"] == 1
         assert len(client.get("/api/rules").json()) == 14
         assert client.get("/metrics").status_code == 404
