@@ -2,6 +2,8 @@
 
 A local monitoring and investigation tool for Windows, Linux, and macOS. It reads the logs you connect, detects activity worth investigating, and keeps alert evidence, timelines, and analyst notes in SQLite. Response actions are simulations recorded in the database.
 
+[![Download v1.0.0 ZIP](https://img.shields.io/badge/Download%20v1.0.0%20ZIP-0B5FCC?style=for-the-badge&logo=github&logoColor=white)](https://github.com/violatedheart/threat-detection-engine/releases/download/v1.0.0/threat-detection-engine.zip)
+
 ## Problems it helps investigate
 
 | Problem | Input | What to review |
