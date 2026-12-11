@@ -1,0 +1,15 @@
+id: login-after-brute-force
+title: Login success after brute force
+description: A successful login followed at least five failed attempts for the same source and user.
+severity: critical
+category: brute_force
+tags: [T1078]
+logsource: 'auth'
+type: sequence
+group_by: [src_ip, user]
+window: 300
+enabled: true
+detection:
+  first: {event_action: login, outcome: failure}
+  then: {event_action: login, outcome: success}
+  count: 5

@@ -1,0 +1,13 @@
+id: sql-injection
+title: SQL injection signature
+description: The request target contains a SQL injection signature.
+severity: high
+category: web_attack
+tags: [T1190]
+logsource: 'web'
+type: match
+group_by: [src_ip]
+window: 60
+enabled: true
+detection:
+  url: {contains_any: ["union select", "' or 1=1", "sleep("]}

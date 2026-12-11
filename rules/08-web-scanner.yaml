@@ -1,0 +1,15 @@
+id: web-scanner
+title: Web vulnerability scanning
+description: One client produced 30 not-found responses in 60 seconds or used a known scanner agent.
+severity: medium
+category: reconnaissance
+tags: [T1595]
+logsource: 'web'
+type: threshold
+group_by: [src_ip]
+window: 60
+enabled: true
+detection:
+  where: {http_status: 404}
+  count: 30
+  instant: {user_agent: {contains_any: [nikto, sqlmap, nuclei]}}

@@ -1,0 +1,10 @@
+services:
+  engine:
+    build: .
+    profiles: [local]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - engine-state:/var/lib/tde
+volumes:
+  engine-state:

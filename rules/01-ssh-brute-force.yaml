@@ -1,0 +1,14 @@
+id: ssh-brute-force
+title: SSH brute force
+description: At least five failed SSH logins from one address in 60 seconds.
+severity: high
+category: brute_force
+tags: [T1110]
+logsource: 'auth'
+type: threshold
+group_by: [src_ip]
+window: 60
+enabled: true
+detection:
+  where: {event_action: login, outcome: failure}
+  count: 5

@@ -1,0 +1,14 @@
+id: suspicious-powershell
+title: Suspicious PowerShell
+description: PowerShell command line contains a suspicious option or expression.
+severity: medium
+category: malware
+tags: [T1059.001]
+logsource: 'endpoint'
+type: match
+group_by: [host, user]
+window: 60
+enabled: true
+detection:
+  process_name: {contains: powershell}
+  command_line: {contains_any: ['-enc', '-nop', '-w hidden', 'iex', 'downloadstring']}

@@ -1,0 +1,13 @@
+id: bad-contact
+title: Known-bad destination
+description: The destination IP or domain matched the configured intel store.
+severity: high
+category: malware
+tags: [T1071]
+logsource: '*'
+type: match
+group_by: [src_ip, dst_ip, dst_domain]
+window: 60
+enabled: true
+detection:
+  intel.field: {in: [dst_ip, dst_domain, url_domain]}

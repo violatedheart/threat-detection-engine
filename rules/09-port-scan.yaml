@@ -1,0 +1,15 @@
+id: port-scan
+title: Port scan
+description: One address contacted 20 distinct destination ports in 30 seconds.
+severity: medium
+category: reconnaissance
+tags: [T1046]
+logsource: 'network'
+type: threshold
+group_by: [src_ip]
+window: 30
+enabled: true
+detection:
+  where: {event_action: connection}
+  distinct: dst_port
+  count: 20

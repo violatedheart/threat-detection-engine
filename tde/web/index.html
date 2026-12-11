@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101114">
+  <title>Overview · Threat Detection Engine</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Workspace">
+      <a class="brand" href="#overview" aria-label="Threat Detection Engine overview">
+        <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l10 4v8c0 6-4 10-10 14C10 25 6 21 6 15V7z"/><path d="M10 16h3l2-5 3 9 2-4h2"/></svg>
+        <span>Threat Detection<span>ENGINE</span></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#overview" data-page="overview" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</a>
+        <a href="#alerts" data-page="alerts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 4h.01M10.3 4.5l-8 14A1.7 1.7 0 003.8 21h16.4a1.7 1.7 0 001.5-2.5l-8-14a2 2 0 00-3.4 0z"/></svg> Alert queue</a>
+        <a href="#rules" data-page="rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16m-11-14v4m6 2v4m-7 2v4"/></svg> Detection rules</a>
+      </nav>
+      <div class="sidebar-footer"><span class="small-label">WORKSPACE</span><strong>Local engine</strong><span>All timestamps in UTC</span></div>
+    </aside>
+
+    <main id="main">
+      <header class="topbar">
+        <span class="breadcrumb">Workspace <span aria-hidden="true">/</span> <b id="breadcrumb">Overview</b></span>
+        <span id="live" class="live" role="status"><i></i> Connecting</span>
+      </header>
+      <div class="content">
+        <div class="headline">
+          <div><h1 id="page-title">Security overview</h1><p id="page-description">Monitor detections and investigate security events.</p></div>
+          <form id="filters" aria-label="Alert filters">
+            <label>Severity<select name="severity"><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+            <label>Status<select name="status"><option value="">All statuses</option><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="false_positive">False Positive</option></select></label>
+            <label>Time range<select name="hours"><option value="24">Last 24 hours</option><option value="1">Last hour</option><option value="168">Last 7 days</option><option value="0">All time</option></select></label>
+          </form>
+        </div>
+        <p id="error" class="message error" role="alert" hidden></p>
+        <section id="overview" aria-label="Detection overview">
+          <div class="metrics">
+            <article class="panel metric">
+              <div><h2>Total alerts</h2><strong id="total">—</strong><p id="delta">Compared with previous 24h</p></div>
+              <div class="metric-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 4h.01M10.3 4.5l-8 14A1.7 1.7 0 003.8 21h16.4a1.7 1.7 0 001.5-2.5l-8-14a2 2 0 00-3.4 0z"/></svg></div>
+            </article>
+            <article class="panel metric">
+              <div><h2>High-risk alerts</h2><strong id="high">—</strong><p>High or critical priority</p></div>
+              <div class="metric-icon risk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c4 0 7-3 7-7 0-2-1-4-3-6 0 3-2 3-2 3 0-4-1-6-4-10 0 4-5 7-5 13 0 4 3 7 7 7z"/></svg></div>
+            </article>
+            <article class="panel metric">
+              <div><h2>Events analyzed</h2><strong id="events">—</strong><p id="rejected">All sources · all time</p></div>
+              <div class="metric-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg></div>
+            </article>
+          </div>
+          <div class="charts">
+            <article class="panel trend"><div class="panel-heading"><div><h2>Alerts over time</h2><p>Hourly detections · UTC</p></div><span class="subtle-chip">24 hours</span></div>
+              <svg id="trend" viewBox="0 0 680 222" role="img" aria-label="Hourly alert counts"></svg>
+            </article>
+            <article class="panel types"><div class="panel-heading"><div><h2>Top threat types</h2><p>Share of filtered alerts</p></div></div><ol id="categories" class="categories"></ol></article>
+          </div>
+        </section>
+        <section id="alert-panel" class="panel listing" aria-labelledby="alert-title">
+          <div class="panel-heading"><div><h2 id="alert-title">Recent alerts</h2><p id="alert-count">Loading alerts</p></div><a id="view-queue" href="#alerts">View alert queue <span aria-hidden="true">↗</span></a></div>
+          <div class="scroll"><table><thead><tr><th scope="col">Severity</th><th scope="col">Detection</th><th scope="col">Source IP</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Time · UTC</th></tr></thead><tbody id="alert-rows"></tbody></table></div>
+          <div class="pagination" id="pagination" hidden><button id="previous" type="button">Previous</button><span id="page-number"></span><button id="next" type="button">Next</button></div>
+        </section>
+        <section id="rule-panel" class="panel listing" aria-labelledby="rule-title" hidden>
+          <div class="panel-heading"><div><h2 id="rule-title">Rule inventory</h2><p id="rule-count">Loading rules</p></div></div>
+          <div class="scroll"><table><thead><tr><th scope="col">Severity</th><th scope="col">Rule</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">ATT&amp;CK</th><th scope="col">Status</th></tr></thead><tbody id="rule-rows"></tbody></table></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="investigation" aria-labelledby="investigation-title">
+    <div class="drawer-header"><div><span class="small-label">ALERT INVESTIGATION</span><h2 id="investigation-title">Investigation</h2><p id="investigation-meta"></p></div><form method="dialog"><button class="close" aria-label="Close investigation">×</button></form></div>
+    <div class="drawer-body">
+      <p id="detail-error" class="message error" role="alert" hidden></p>
+      <div id="investigation-content" hidden>
+        <div class="detail-summary"><div id="detail-score"></div><p id="detail-description"></p><div id="detail-evidence"></div></div>
+        <section class="drawer-section">
+          <h3>Triage</h3>
+          <form id="triage"><label>Status<select id="status-change"></select></label><button id="save-status" class="primary">Update status</button></form>
+          <ul id="status-history" class="record-list"></ul>
+          <form id="notes-form"><label>Analyst note<textarea id="note" maxlength="4000" rows="2" required></textarea></label><button class="primary">Add note</button></form>
+          <ul id="notes" class="record-list"></ul>
+        </section>
+        <section class="drawer-section">
+          <h3>Simulated response</h3>
+          <form id="response-form"><label>Action<select id="action-type"><option value="block_ip">Block IP</option><option value="allowlist_ip">Allowlist IP</option></select></label><label>IP address<input id="action-ip" required maxlength="64"></label><button class="primary">Record action</button></form>
+          <ul id="actions" class="record-list"></ul>
+        </section>
+        <section class="drawer-section">
+          <div class="section-heading"><div><h3>Investigation timeline</h3><p id="timeline-count">Loading timeline</p></div><div class="exports"><a id="export-md">Export MD</a><a id="export-json">Export JSON</a></div></div>
+          <ol id="timeline" class="timeline"></ol>
+        </section>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

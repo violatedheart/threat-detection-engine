@@ -1,0 +1,13 @@
+id: xss-traversal
+title: XSS or path traversal signature
+description: The request target contains a script tag or parent-directory traversal.
+severity: medium
+category: web_attack
+tags: [T1190]
+logsource: 'web'
+type: match
+group_by: [src_ip]
+window: 60
+enabled: true
+detection:
+  url: {contains_any: ["<script>", "../../"]}

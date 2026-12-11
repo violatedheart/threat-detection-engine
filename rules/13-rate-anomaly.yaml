@@ -1,0 +1,17 @@
+id: rate-anomaly
+title: Event-rate anomaly
+description: The host's current minute exceeds its EWMA baseline by at least three standard deviations.
+severity: medium
+category: other
+tags: []
+logsource: '*'
+type: behavior
+group_by: [host]
+window: 60
+enabled: true
+detection:
+  analytic: rate
+  where: {host: {exists: true}}
+  warmup: 12
+  alpha: 0.2
+  z: 3

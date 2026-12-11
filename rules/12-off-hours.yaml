@@ -1,0 +1,15 @@
+id: off-hours
+title: Off-hours privileged login
+description: A privileged login occurred outside the user's UTC activity baseline.
+severity: low
+category: other
+tags: [T1078]
+logsource: 'auth'
+type: behavior
+group_by: [user]
+window: 3600
+enabled: true
+detection:
+  analytic: off_hours
+  where: {event_action: login, outcome: success}
+  warmup: 12

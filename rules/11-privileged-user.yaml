@@ -1,0 +1,14 @@
+id: privileged-user
+title: New privileged user or sudo abuse
+description: User creation or a sudo group membership change was logged.
+severity: high
+category: other
+tags: [T1136]
+logsource: auth
+type: match
+detection:
+  any:
+    - event_action: useradd
+    - command_line: {contains: 'usermod -aG sudo'}
+group_by: [host, user]
+enabled: true

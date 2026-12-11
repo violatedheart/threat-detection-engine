@@ -1,0 +1,17 @@
+id: beaconing
+title: Periodic connections
+description: Six connections to the same endpoint exhibit low time jitter.
+severity: medium
+category: malware
+tags: [T1071]
+logsource: 'network'
+type: behavior
+group_by: [src_ip, dst_ip, dst_port]
+window: 600
+enabled: true
+detection:
+  analytic: beacon
+  where: {event_action: connection}
+  samples: 6
+  minimum_period: 5
+  jitter: 0.15
