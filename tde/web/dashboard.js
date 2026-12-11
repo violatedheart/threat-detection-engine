@@ -14,6 +14,7 @@ const name = (value) => String(value ?? "—").replaceAll("_", " ").replace(/\b\
 const displayTime = (value) => date.format(new Date(value));
 const dialog = byId("investigation");
 const filters = byId("filters");
+const trend = byId("trend");
 const PAGE_SIZE = 25;
 let view = "overview";
 let offset = 0;
@@ -21,6 +22,11 @@ let requestNumber = 0;
 let selected = null;
 let lastTriggerId = null;
 let refreshTimer;
+let trendData;
+
+new ResizeObserver(() => {
+  if (trendData) drawTrend(...trendData);
+}).observe(trend);
 
 function element(type, value, className) {
   const node = document.createElement(type);
@@ -29,8 +35,14 @@ function element(type, value, className) {
   return node;
 }
 
-function cell(row, value, className) {
+function cell(row, value, className, label) {
   const td = element("td", undefined, className);
+  td.setAttribute("role", "cell");
+  if (label) {
+    const caption = element("span", label, "cell-label");
+    caption.setAttribute("aria-hidden", "true");
+    td.append(caption);
+  }
   td.append(value);
   row.append(td);
   return td;
@@ -71,6 +83,7 @@ function showError(id, error) {
 
 function emptyRow(label) {
   const row = element("tr");
+  row.setAttribute("role", "row");
   cell(row, label, "empty").colSpan = 6;
   return row;
 }
@@ -80,7 +93,8 @@ function renderAlerts(data) {
   byId("alert-count").textContent = count.format(data.total) + " matching alerts";
   const rows = data.items.map((item) => {
     const row = element("tr");
-    cell(row, badge(item.severity));
+    row.setAttribute("role", "row");
+    cell(row, badge(item.severity), "cell-severity");
     const button = element("button", item.title, "alert-link");
     button.type = "button";
     button.dataset.alertId = item.id;
@@ -88,11 +102,11 @@ function renderAlerts(data) {
     row.addEventListener("click", (event) => {
       if (event.target !== button) openAlert(item.id, button);
     });
-    cell(row, button).append(element("span", item.description, "cell-description"));
-    cell(row, item.src_ip ?? "—", "mono");
-    cell(row, name(item.priority) + " · " + item.score, "nowrap");
-    cell(row, name(item.status), "nowrap");
-    cell(row, displayTime(item.ts), "nowrap mono");
+    cell(row, button, "cell-title").append(element("span", item.description, "cell-description"));
+    cell(row, item.src_ip ?? "—", "mono", "Source IP");
+    cell(row, name(item.priority) + " · " + item.score, "nowrap", "Priority");
+    cell(row, name(item.status), "nowrap", "Status");
+    cell(row, displayTime(item.ts), "nowrap mono", "Time · UTC");
     return row;
   });
   byId("alert-rows").replaceChildren(...(rows.length ? rows : [emptyRow("No alerts in this view.")]));
@@ -118,42 +132,50 @@ function svg(type, attributes = {}, value) {
 }
 
 function drawTrend(samples, daily) {
-  const chart = byId("trend");
-  const left = 47, right = 645, top = 17, bottom = 185;
+  const width = trend.clientWidth;
+  const height = trend.clientHeight;
+  if (!width || !height) return;
+  trend.setAttribute("viewBox", "0 0 " + width + " " + height);
   const maxCount = Math.max(1, ...samples.map((item) => item.count));
   const unit = Math.max(1, Math.ceil(maxCount / 4));
   const max = 4 * unit;
+  const left = Math.max(36, String(max).length * 7 + 12);
+  const right = width - (daily ? 24 : 19);
+  const top = 12, bottom = height - 32;
   const label = (value) => (daily ? day : hour).format(new Date(value));
   const x = (i) => left + i * (right - left) / Math.max(1, samples.length - 1);
   const y = (n) => bottom - n * (bottom - top) / max;
   const title = svg("title", {}, samples.map((item) =>
     label(item.time) + " UTC: " + item.count + (item.partial ? " (partial)" : "")).join(", "));
-  const gradient = svg("linearGradient", {id: "area", x2: "0", y2: "1"});
-  gradient.append(svg("stop", {offset: "0%", "stop-color": "#f75661", "stop-opacity": ".25"}),
-    svg("stop", {offset: "100%", "stop-color": "#f75661", "stop-opacity": ".01"}));
+  const gradient = svg("linearGradient", {id: "area", x2: "0%", y2: "100%"});
+  gradient.append(svg("stop", {offset: "0%", class: "chart-area-start"}),
+    svg("stop", {offset: "100%", class: "chart-area-end"}));
   const defs = svg("defs");
   defs.append(gradient);
-  chart.replaceChildren(title, defs);
+  trend.replaceChildren(title, defs);
+  if (!samples.length) return;
   for (let n = 0; n <= max; n += unit) {
-    chart.append(svg("line", {x1: left, x2: right, y1: y(n), y2: y(n), class: "chart-grid"}));
-    chart.append(svg("text", {x: left - 8, y: y(n) + 3, "text-anchor": "end", class: "chart-label"}, n));
+    trend.append(svg("line", {x1: left, x2: right, y1: y(n), y2: y(n), class: "chart-grid"}));
+    trend.append(svg("text", {x: left - 8, y: y(n) + 3, "text-anchor": "end", class: "chart-label"}, n));
   }
-  const ticks = new Set(Array.from({length: 7}, (_, i) => Math.round(i * (samples.length - 1) / 6)));
+  const intervals = Math.min(6, Math.max(1, Math.floor((right - left) / 58)));
+  const ticks = new Set(Array.from({length: intervals + 1}, (_, i) =>
+    Math.round(i * (samples.length - 1) / intervals)));
   for (const i of ticks) {
-    chart.append(svg("text", {x: x(i), y: 208, "text-anchor": "middle", class: "chart-label"},
+    trend.append(svg("text", {x: x(i), y: height - 9, "text-anchor": "middle", class: "chart-label"},
       label(samples[i].time)));
   }
   const points = samples.map((sample, i) => x(i) + "," + y(sample.count)).join(" ");
-  chart.append(svg("polygon", {points: left + "," + bottom + " " + points + " " + right + "," + bottom,
+  trend.append(svg("polygon", {points: left + "," + bottom + " " + points + " " + right + "," + bottom,
     fill: "url(#area)"}));
-  chart.append(svg("polyline", {points, class: "chart-line"}));
+  trend.append(svg("polyline", {points, class: "chart-line"}));
   samples.forEach((sample, i) => {
     if (samples.length > 31 && !ticks.has(i) && !sample.partial) return;
     const marker = svg("circle", {cx: x(i), cy: y(sample.count), r: 3.5,
       class: sample.partial ? "chart-point chart-partial" : "chart-point"});
     marker.append(svg("title", {}, label(sample.time) + " UTC · " + sample.count + " alerts"
       + (sample.partial ? " · partial" : "")));
-    chart.append(marker);
+    trend.append(marker);
   });
 }
 
@@ -167,7 +189,8 @@ function renderStats(data, historical) {
   byId("suppressed").textContent = count.format(data.suppressed ?? 0) + " suppressed alerts";
   byId("trend-period").textContent = historical ? "Daily detections · UTC" : "Hourly detections · UTC";
   byId("trend-note").textContent = historical ? historical.length + " days" : "Current hour partial";
-  drawTrend(historical || data.over_time, Boolean(historical));
+  trendData = [historical || data.over_time, Boolean(historical)];
+  drawTrend(...trendData);
   byId("categories").replaceChildren(...data.top_types.map((item) => {
     const li = element("li");
     const title = element("div", undefined, "category-title");
@@ -205,12 +228,13 @@ function renderRules(rules) {
   byId("rule-count").textContent = rules.filter((rule) => rule.enabled).length + " active · " + rules.length + " total";
   byId("rule-rows").replaceChildren(...rules.map((rule) => {
     const row = element("tr");
-    cell(row, badge(rule.severity));
-    cell(row, element("strong", rule.title)).append(element("span", rule.id, "cell-description mono"));
-    cell(row, name(rule.type));
-    cell(row, rule.logsource === "*" ? "All sources" : name(rule.logsource));
-    cell(row, rule.tags.join(", ") || "—", "mono");
-    cell(row, rule.enabled ? "Enabled" : "Disabled");
+    row.setAttribute("role", "row");
+    cell(row, badge(rule.severity), "cell-severity");
+    cell(row, element("strong", rule.title), "cell-title").append(element("span", rule.id, "cell-description mono"));
+    cell(row, name(rule.type), undefined, "Type");
+    cell(row, rule.logsource === "*" ? "All sources" : name(rule.logsource), undefined, "Source");
+    cell(row, rule.tags.join(", ") || "—", "mono", "ATT&CK");
+    cell(row, rule.enabled ? "Enabled" : "Disabled", undefined, "Status");
     return row;
   }));
 }

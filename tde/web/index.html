@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101114">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1323">
   <title>Overview · Threat Detection Engine</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/dashboard.js" defer></script>
@@ -14,7 +14,7 @@
     <aside class="sidebar" aria-label="Workspace">
       <a class="brand" href="#overview" aria-label="Threat Detection Engine overview">
         <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3l10 4v8c0 6-4 10-10 14C10 25 6 21 6 15V7z"/><path d="M10 16h3l2-5 3 9 2-4h2"/></svg>
-        <span>Threat Detection<span>ENGINE</span></span>
+        <span>Threat Detection<span>Engine</span></span>
       </a>
       <nav aria-label="Main navigation">
         <a href="#overview" data-page="overview" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Overview</a>
@@ -22,7 +22,7 @@
         <a href="#triage" data-page="triage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v13H4zM8 12h2l2 2 2-2h2"/></svg> Needs triage</a>
         <a href="#rules" data-page="rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16m-11-14v4m6 2v4m-7 2v4"/></svg> Detection rules</a>
       </nav>
-      <div class="sidebar-footer"><span class="small-label">WORKSPACE</span><strong>Local engine</strong><span>All timestamps in UTC</span></div>
+      <div class="sidebar-footer"><strong>Local engine</strong><span>All timestamps in UTC</span></div>
     </aside>
 
     <main id="main">
@@ -37,7 +37,7 @@
             <label>Severity<select name="severity"><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
             <label id="status-filter">Status<select name="status"><option value="">All statuses</option><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="false_positive">False Positive</option></select></label>
             <label>Time range<select name="hours"><option value="24">Last 24 hours</option><option value="1">Last hour</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="8760">Last year</option><option value="0">All time</option></select></label>
-            <label>IP, user, or host<input type="search" name="search" maxlength="120"></label>
+            <label class="filter-search">Search<input type="search" name="search" maxlength="120" placeholder="IP, user, or host"></label>
             <label>Saved filters<select id="saved-filters"><option value="">Choose a view</option></select></label>
             <button id="save-filter" type="button">Save filter</button>
           </form>
@@ -72,12 +72,12 @@
         </section>
         <section id="alert-panel" class="panel listing" aria-labelledby="alert-title">
           <div class="panel-heading"><div><h2 id="alert-title">Recent alerts</h2><p id="alert-count">Loading alerts</p></div><div class="exports"><a id="export-queue">Export CSV</a><a id="view-queue" href="#alerts">View alert queue <span aria-hidden="true">↗</span></a></div></div>
-          <div class="scroll"><table><thead><tr><th scope="col">Severity</th><th scope="col">Detection</th><th scope="col">Source IP</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Time · UTC</th></tr></thead><tbody id="alert-rows"></tbody></table></div>
+          <div class="scroll"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Severity</th><th scope="col" role="columnheader">Detection</th><th scope="col" role="columnheader">Source IP</th><th scope="col" role="columnheader">Priority</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Time · UTC</th></tr></thead><tbody id="alert-rows" role="rowgroup"></tbody></table></div>
           <div class="pagination" id="pagination" hidden><button id="previous" type="button">Previous</button><span id="page-number"></span><button id="next" type="button">Next</button></div>
         </section>
         <section id="rule-panel" class="panel listing" aria-labelledby="rule-title" hidden>
           <div class="panel-heading"><div><h2 id="rule-title">Rule inventory</h2><p id="rule-count">Loading rules</p></div></div>
-          <div class="scroll"><table><thead><tr><th scope="col">Severity</th><th scope="col">Rule</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">ATT&amp;CK</th><th scope="col">Status</th></tr></thead><tbody id="rule-rows"></tbody></table></div>
+          <div class="scroll"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Severity</th><th scope="col" role="columnheader">Rule</th><th scope="col" role="columnheader">Type</th><th scope="col" role="columnheader">Source</th><th scope="col" role="columnheader">ATT&amp;CK</th><th scope="col" role="columnheader">Status</th></tr></thead><tbody id="rule-rows" role="rowgroup"></tbody></table></div>
         </section>
       </div>
     </main>
