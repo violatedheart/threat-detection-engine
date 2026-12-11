@@ -8,20 +8,9 @@ A local monitoring and investigation tool for Windows, Linux, and macOS. It read
 
 *Dashboard preview with illustrative data.*
 
-## Problems it helps investigate
-
-| Problem | Input | What to review |
-| --- | --- | --- |
-| A Windows service repeatedly fails | Windows System | The service name, host, source event record IDs, and nearby system events. |
-| Windows restarts unexpectedly | Windows System | The Kernel-Power timestamp and preceding errors. Compare these with Reliability Monitor to investigate the cause. |
-| A Windows service or user account appears | System and Security, where readable | Compare the service image path, account, and originating event with approved changes. |
-| Repeated failed remote sign-ins | Windows Security or Linux auth logs | Look at the source address, targeted accounts, and nearby successful sign-ins. |
-| Application errors or unusual web requests | Nginx or Apache combined access logs | Review HTTP 5xx spikes, POST floods, and unexpected administrator user agents. Set a host label on each web tail. |
-| A monitored log source stops reporting | Your configured local inputs | Use **Source health** to check last input, permission failures, and parse errors. |
-
 ## First run
 
-Run from the extracted project directory with Python 3.11 or newer.
+Extract the ZIP, open a terminal in the extracted `threat-detection-engine` folder, and use Python 3.11 or newer.
 
 **Windows PowerShell**
 
@@ -32,7 +21,7 @@ $tdePython = '.\.venv\Scripts\python.exe'
 & $tdePython -m tde password-hash
 ```
 
-**Linux or macOS**
+**macOS or Linux**
 
 ```sh
 make setup
@@ -43,6 +32,17 @@ python -m tde password-hash
 Create a private `.env` next to the config and set `TDE_DASHBOARD_PASSWORD_HASH` to the generated hash. Use `chmod 600 .env` on Unix or a user-only ACL on Windows. Start with `python -m tde run` in the active environment, or `& $tdePython -m tde run` in the PowerShell example. Sign in as **analyst** at [localhost:8000](http://localhost:8000).
 
 The default profile reads Windows System and PowerShell Operational events, Linux auth.log with a journald fallback, or a readable macOS system log. On Windows it starts with up to 24 hours of available history and then resumes from SQLite checkpoints. Add Security explicitly when the running account has read access. A new live database is created under `data/runtime/live`.
+
+## Problems it helps investigate
+
+| Problem | Input | What to review |
+| --- | --- | --- |
+| A Windows service repeatedly fails | Windows System | The service name, host, source event record IDs, and nearby system events. |
+| Windows restarts unexpectedly | Windows System | The Kernel-Power timestamp and preceding errors. Compare these with Reliability Monitor to investigate the cause. |
+| A Windows service or user account appears | System and Security, where readable | Compare the service image path, account, and originating event with approved changes. |
+| Repeated failed remote sign-ins | Windows Security or Linux auth logs | Look at the source address, targeted accounts, and nearby successful sign-ins. |
+| Application errors or unusual web requests | Nginx or Apache combined access logs | Review HTTP 5xx spikes, POST floods, and unexpected administrator user agents. Set a host label on each web tail. |
+| A monitored log source stops reporting | Your configured local inputs | Use **Source health** to check last input, permission failures, and parse errors. |
 
 ## Use it day to day
 
