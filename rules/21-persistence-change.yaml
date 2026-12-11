@@ -1,0 +1,15 @@
+id: persistence-change
+title: Cron or systemd configuration change
+description: File monitoring reported a successful change to a scheduled job or systemd unit configuration.
+severity: high
+category: other
+tags: [T1053.003, T1543.002]
+type: match
+logsource: '*'
+group_by: [host]
+enabled: false
+detection:
+  event_action: file_change
+  any:
+    - tags: tde_persistence
+    - file_path: {contains_any: ['/etc/cron', '/var/spool/cron/', '/systemd/system/', '/systemd/user/']}

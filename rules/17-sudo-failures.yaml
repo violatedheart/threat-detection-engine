@@ -1,0 +1,14 @@
+id: sudo-failures
+title: Repeated sudo failures
+description: At least five denied sudo attempts by the same user and host in five minutes.
+severity: medium
+category: other
+tags: [T1548.003]
+type: threshold
+logsource: auth
+group_by: [host, user]
+window: 300
+enabled: false
+detection:
+  where: {event_action: sudo, outcome: failure}
+  count: 5

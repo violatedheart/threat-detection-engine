@@ -1,0 +1,14 @@
+id: web-5xx
+title: Web server error spike
+description: At least 20 server-side HTTP errors in one minute for this host.
+severity: medium
+category: other
+tags: []
+type: threshold
+logsource: web
+group_by: [host]
+window: 60
+enabled: false
+detection:
+  where: {http_status: {gte: 500}}
+  count: 20

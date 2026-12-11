@@ -4,6 +4,7 @@ from pathlib import Path
 from tde.collect import Pipeline, replay
 from tde.collect.synthetic import generate
 from tde.config import load_config
+from tde.investigate import detail, timeline
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,8 +34,25 @@ def test_generate_ingest_and_correlate(tmp_path):
         assert set(row[0] for row in db.execute("SELECT DISTINCT category FROM alerts")) == {
             "malware", "brute_force", "web_attack", "reconnaissance", "other",
         }
-        chain = db.execute("SELECT incident_id FROM alerts WHERE host='admin-critical' LIMIT 1").fetchone()[0]
-        assert set(row[0] for row in db.execute("SELECT rule_id FROM alerts WHERE incident_id=?", (chain,))) == {
-            "port-scan", "ssh-brute-force", "login-after-brute-force", "suspicious-powershell", "bad-contact",
-        }
+        anchor = db.execute("""
+            SELECT id, incident_id FROM alerts WHERE host='admin-critical' AND rule_id='login-after-brute-force'
+        """).fetchone()
+        members = db.execute(
+            "SELECT rule_id, host FROM alerts WHERE incident_id=? ORDER BY ts", (anchor["incident_id"],)
+        ).fetchall()
+        assert [tuple(row) for row in members] == [
+            (rule, "admin-critical") for rule in (
+                "port-scan", "ssh-brute-force", "login-after-brute-force", "suspicious-powershell", "bad-contact",
+            )
+        ]
+        later = db.execute("""
+            SELECT incident_id, score FROM alerts WHERE host='lab-128' AND rule_id='suspicious-powershell'
+        """).fetchone()
+        assert later["incident_id"] != anchor["incident_id"]
+        assert later["score"] == 45
         assert db.execute("SELECT count(DISTINCT rule_id) FROM alerts").fetchone()[0] == 14
+    history = timeline(store, detail(store, anchor["id"]))
+    assert {item["data"]["rule_id"] for item in history["items"] if item["kind"] == "alert"} == {
+        "port-scan", "ssh-brute-force", "suspicious-powershell", "bad-contact",
+    }
+    assert all(item["data"].get("host") != "lab-128" for item in history["items"])

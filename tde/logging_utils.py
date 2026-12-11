@@ -2,6 +2,8 @@
 
 import json
 import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from tde.schema import iso_utc, utc_now
 
@@ -18,8 +20,11 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(result)
 
 
-def configure_logging() -> None:
-    handler = logging.StreamHandler()
+def configure_logging(path: Path | None = None) -> None:
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    handler = (RotatingFileHandler(path, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+               if path else logging.StreamHandler())
     handler.setFormatter(JsonFormatter())
     log = logging.getLogger("tde")
     log.addHandler(handler)

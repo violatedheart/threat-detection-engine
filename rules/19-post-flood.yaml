@@ -1,0 +1,14 @@
+id: post-flood
+title: POST request flood
+description: At least 80 HTTP POST requests in one minute from one client.
+severity: medium
+category: web_attack
+tags: [T1498]
+type: threshold
+logsource: web
+group_by: [src_ip]
+window: 60
+enabled: false
+detection:
+  where: {http_method: POST}
+  count: 80

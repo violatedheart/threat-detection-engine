@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Threat Detection Engine</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/login.js" defer></script>
+</head>
+<body class="login-page">
+  <main class="panel login-panel">
+    <h1>Threat Detection Engine</h1>
+    <form id="login-form">
+      <label>Username<input name="username" autocomplete="username" maxlength="64" required autofocus></label>
+      <label>Password<input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
+      <button type="submit" class="primary">Sign in</button>
+      <p id="login-error" class="error message" role="alert" hidden></p>
+    </form>
+  </main>
+</body>
+</html>

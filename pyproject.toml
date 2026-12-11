@@ -17,6 +17,7 @@ include = ["tde*"]
 
 [tool.setuptools.package-data]
 "tde.web" = ["*.html", "*.css", "*.js"]
+"tde.deploy" = ["*.service"]
 
 [tool.ruff]
 target-version = "py311"

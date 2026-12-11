@@ -1,0 +1,33 @@
+host: 127.0.0.1
+allow_remote: false
+auth: {enabled: true, username: analyst}
+secrets_file: .env
+database: data/runtime/tde.sqlite3
+dead_letter: data/runtime/dead-letter.ndjson
+rules_dir: rules
+intel_dir: data/intel-local
+learning_days: 7
+source_silent_minutes: 60
+retention: {enabled: true, raw_days: 30, alert_days: 180, max_db_mb: 1024, backup_days: 7}
+allowlist: {networks: [], users: [], hosts: [], scheduled_jobs: []}
+suppressions: []
+rule_overrides:
+  new-login-origin: {enabled: true, warmup: 5}
+  root-login: {enabled: true}
+  sudo-failures: {enabled: true}
+  web-5xx: {enabled: true}
+  post-flood: {enabled: true}
+  unusual-admin-agent: {enabled: true}
+  persistence-change: {enabled: true}
+  authorized-key-change: {enabled: true}
+admin_paths: [/admin]
+admin_agent_patterns: []
+tails:
+  - {path: /var/log/auth.log, source: auth, from_start: false}
+journal: {fallback_auth: true, units: [ssh.service, sshd.service, systemd-logind.service]}
+notifications:
+  telegram: {enabled: false, min_priority: high}
+  email: {enabled: false, min_priority: high}
+  webhook: {enabled: false, min_priority: high}
+intel_daily_fetch: false
+enable_remote_intel: false

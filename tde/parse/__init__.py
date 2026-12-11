@@ -23,6 +23,9 @@ SSH = re.compile(
     r"(?P<user>\S+) from (?P<ip>\S+) port (?P<port>\d+)\b", re.I
 )
 NEW_USER = re.compile(r"\b(?:name=|user\s+['\"]?)([^\s,'\"]+)")
+AUDIT_TIME = re.compile(r"\bmsg=audit\((\d+(?:\.\d+)?):\d+\)")
+AUDIT_KEY = re.compile(r'\bkey="?([\w-]+)')
+AUDIT_PATH = re.compile(r'\bname="([^"]+)"')
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -47,6 +50,10 @@ def parse_syslog(line: str, received: datetime, auth: bool) -> dict:
         "host": None if fields["host"] == "-" else fields["host"],
         "message": message, "source_type": "syslog",
     }
+    return syslog_message(data, app, message, auth)
+
+
+def syslog_message(data: dict, app: str, message: str, auth: bool) -> dict:
     if app == "sshd":
         data.update(source_type="auth", event_category="authentication")
         login = SSH.match(message)
@@ -59,9 +66,12 @@ def parse_syslog(line: str, received: datetime, auth: bool) -> dict:
     elif app == "sudo":
         user, _, _ = message.partition(" : ")
         command = message.partition("COMMAND=")[2] or None
+        failed = any(marker in message.lower() for marker in (
+            "not in sudoers", "authentication failure", "incorrect password", "command not allowed",
+        ))
         data.update(source_type="auth", event_category="authentication", event_action="sudo",
                     user=user.strip() or None, command_line=command,
-                    outcome="failure" if "not in sudoers" in message.lower() else "success")
+                    outcome="failure" if failed else "success")
     elif app in {"useradd", "usermod"}:
         user = NEW_USER.search(message)
         data.update(source_type="auth", event_category="iam", event_action=app,
@@ -69,6 +79,38 @@ def parse_syslog(line: str, received: datetime, auth: bool) -> dict:
     elif auth:
         data["source_type"] = "auth"
     return data
+
+
+def parse_journal(raw: str) -> dict:
+    doc = json.loads(raw)
+    if not isinstance(doc, dict):
+        raise ValueError("invalid journald record")
+    message = doc["MESSAGE"] if "MESSAGE" in doc else "[journal message omitted]"
+    if isinstance(message, list) and all(type(value) is int and 0 <= value <= 255 for value in message):
+        message = bytes(message).decode("utf-8", errors="replace")
+    if not isinstance(message, str):
+        raise ValueError("invalid journald message")
+    app = doc.get("SYSLOG_IDENTIFIER") or doc.get("_COMM") or ""
+    if message.startswith("type=") and AUDIT_TIME.search(message):
+        data = parse_audit(message)
+        data["host"] = doc.get("_HOSTNAME")
+        return data
+    return syslog_message({
+        "@timestamp": datetime.fromtimestamp(int(doc.get("__REALTIME_TIMESTAMP", 0)) / 1_000_000, UTC),
+        "host": doc.get("_HOSTNAME"), "message": message, "source_type": "syslog",
+    }, app, message, True)
+
+
+def parse_audit(raw: str) -> dict:
+    stamp = AUDIT_TIME.search(raw)
+    if not stamp:
+        raise ValueError("invalid auditd record")
+    key, path = AUDIT_KEY.search(raw), AUDIT_PATH.search(raw)
+    success = " success=yes " in f" {raw} "
+    return {"@timestamp": datetime.fromtimestamp(float(stamp[1]), UTC), "source_type": "audit",
+            "event_category": "file", "event_action": "file_change" if success else "audit_record",
+            "outcome": "success" if success else None, "message": raw,
+            "file_path": path[1] if path else None, "tags": [key[1]] if key else []}
 
 
 def is_zeek_header(line: str, source: Source, config: Settings) -> bool:
@@ -84,7 +126,11 @@ def parse_line(line: str, source: Source, config: Settings, received: datetime |
     raw = line.removesuffix("\n").removesuffix("\r")
     if len(raw.encode("utf-8")) > config.max_line_bytes:
         raise ValueError("record is too large")
-    if source in {"json", "endpoint", "wazuh"} or (
+    if source == "journal":
+        data = parse_journal(raw)
+    elif source == "audit" or (source == "auto" and raw.startswith("type=") and AUDIT_TIME.search(raw)):
+        data = parse_audit(raw)
+    elif source in {"json", "endpoint", "wazuh"} or (
         source in {"auto", "network", "zeek"} and raw.lstrip().startswith("{")
     ):
         data = json.loads(raw)

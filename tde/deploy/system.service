@@ -1,0 +1,24 @@
+[Unit]
+Description=Threat Detection Engine
+After=local-fs.target
+
+[Service]
+Type=simple
+User=tde
+Group=tde
+WorkingDirectory=@WORKDIR@
+ExecStart=@COMMAND@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=@STATE@
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateDevices=yes
+ProtectKernelTunables=yes
+
+[Install]
+WantedBy=multi-user.target

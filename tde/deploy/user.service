@@ -1,0 +1,19 @@
+[Unit]
+Description=Threat Detection Engine
+After=basic.target
+
+[Service]
+Type=simple
+WorkingDirectory=@WORKDIR@
+ExecStart=@COMMAND@
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=@STATE@
+
+[Install]
+WantedBy=default.target

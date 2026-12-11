@@ -1,0 +1,11 @@
+id: root-login
+title: SSH root login attempt
+description: SSH authentication was attempted for the root account.
+severity: medium
+category: brute_force
+tags: [T1078]
+type: match
+logsource: auth
+group_by: [host, user]
+enabled: false
+detection: {event_action: login, user: root}

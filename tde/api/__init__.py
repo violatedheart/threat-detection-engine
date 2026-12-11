@@ -9,34 +9,60 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from tde.collect import Pipeline, replay
-from tde.collect.live import SyslogProtocol, tail_file
+from tde.collect.live import SyslogProtocol, follow_journal, tail_file
 from tde.config import Settings, Source
+from tde.health import journal_active, monitored_tails, ready, silence_worker, snapshot
+from tde.intel import feed_worker
 from tde.investigate import (
+    EXPORT_TYPES,
     AlertPatch,
     Filters,
+    daily_trends,
     detail,
+    export_alerts,
     list_alerts,
     patch_alert,
     report,
     stats,
     timeline,
 )
+from tde.maintenance import maintenance_worker
+from tde.notify import active_channels, notification_worker
+from tde.security import COOKIE, Security, validate_bind
 
 LOG = logging.getLogger(__name__)
 WEB = Path(__file__).resolve().parents[1] / "web"
 
 
 def create_app(config: Settings, demo_path: Path | None = None, demo_speed: float = 0) -> FastAPI:
+    validate_bind(config)
+    security = Security(config)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with Pipeline(config) as pipeline:
             app.state.pipeline = pipeline
-            sources = [asyncio.create_task(tail_file(tail, pipeline)) for tail in config.tails]
+            sources = [asyncio.create_task(tail_file(tail, pipeline)) for tail in monitored_tails(pipeline)]
+            if journal_active(pipeline):
+                sources.append(asyncio.create_task(follow_journal(config.journal, pipeline)))
+            if active_channels(config):
+                sources.append(asyncio.create_task(notification_worker(pipeline.store, config)))
+                if config.source_silent_minutes or any(tail.silent_minutes for tail in config.tails):
+                    sources.append(asyncio.create_task(silence_worker(pipeline)))
+            if config.retention.enabled and not config.demo_mode:
+                sources.append(asyncio.create_task(maintenance_worker(pipeline.store, config)))
+            if config.intel_daily_fetch and config.intel_feed_url and not config.demo_mode:
+                sources.append(asyncio.create_task(feed_worker(config)))
             if demo_path:
                 sources.append(asyncio.create_task(replay(demo_path, pipeline, demo_speed)))
             transport = None
@@ -55,30 +81,107 @@ def create_app(config: Settings, demo_path: Path | None = None, demo_speed: floa
                     task.cancel()
                 await asyncio.gather(*sources, return_exceptions=True)
 
-    app = FastAPI(title="Threat Detection Engine", lifespan=lifespan)
+    app = FastAPI(title="Threat Detection Engine", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(
         TrustedHostMiddleware,
-        allowed_hosts=list({"127.0.0.1", "localhost", config.host}),
+        allowed_hosts=list({"127.0.0.1", "localhost", config.host, *config.trusted_hosts}),
         www_redirect=False,
     )
 
     def store(request: Request):
         return request.app.state.pipeline.store
 
+    @app.get("/healthz")
+    def healthz() -> dict:
+        return {"status": "alive"}
+
+    @app.get("/readyz")
+    def readyz(request: Request):
+        available = ready(request.app.state.pipeline)
+        return JSONResponse({"status": "ready" if available else "unready"},
+                            status_code=200 if available else 503)
+
+    @app.get("/api/health")
+    def source_health(request: Request) -> dict:
+        return snapshot(request.app.state.pipeline)
+
     @app.middleware("http")
     async def protect_local_ui(request: Request, call_next):
+        path = request.url.path
         origin = request.headers.get("origin")
         expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
-        if request.method in {"PATCH", "POST"} and origin and origin != expected:
-            return PlainTextResponse("Cross-origin write refused", status_code=403)
-        response = await call_next(request)
+        write = request.method in {"PATCH", "POST", "DELETE", "PUT"}
+        public = {"/login", "/login.js", "/styles.css", "/healthz", "/readyz", "/api/ingest", "/api/login"}
+        session = security.get(request.cookies.get(COOKIE))
+        if write and origin and origin != expected:
+            response = PlainTextResponse("Cross-origin write refused", status_code=403)
+        elif security.config.enabled and path not in public and session is None:
+            response = (JSONResponse({"detail": "Login required"}, status_code=401)
+                        if path.startswith("/api/") or path == "/metrics" else RedirectResponse("/login", 303))
+        elif security.config.enabled and path not in public and write and (
+            not compare_digest(request.headers.get("X-CSRF-Token", "").encode(), session.csrf.encode())
+        ):
+            response = JSONResponse({"detail": "CSRF token required"}, status_code=403)
+        else:
+            response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         )
-        if request.url.path.startswith("/api/"):
+        if path.startswith("/api/") or path in {"/", "/login"}:
             response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/login", include_in_schema=False)
+    def login_page():
+        return FileResponse(WEB / "login.html") if security.config.enabled else RedirectResponse("/")
+
+    @app.post("/api/login", include_in_schema=False)
+    async def login(request: Request):
+        if not security.config.enabled:
+            raise HTTPException(404)
+        if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
+            raise HTTPException(415)
+        if security.remote and request.url.scheme != "https":
+            raise HTTPException(403, "Remote login requires HTTPS")
+        if not security.admit(request.client.host if request.client else "local"):
+            raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "60"})
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 4096:
+                raise HTTPException(413)
+            body.extend(chunk)
+        try:
+            data = json.loads(body)
+            username, password = data["username"], data["password"]
+            if not isinstance(username, str) or not isinstance(password, str) or len(username) > 64 or len(password) > 256:
+                raise ValueError
+            verified = await asyncio.to_thread(security.verify, username, password)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            verified = False
+        if not verified:
+            LOG.info("dashboard_login_failed")
+            raise HTTPException(401, "Invalid credentials")
+        response = JSONResponse({"status": "signed in"})
+        response.set_cookie(COOKIE, security.issue(), max_age=security.config.hours * 3600, httponly=True,
+                            secure=security.config.secure_cookie or security.remote or request.url.scheme == "https",
+                            samesite="strict")
+        return response
+
+    @app.get("/api/session", include_in_schema=False)
+    def session_status(request: Request) -> dict:
+        session = security.get(request.cookies.get(COOKIE))
+        return {"required": security.config.enabled, "csrf": session.csrf if session else None}
+
+    @app.post("/api/logout", include_in_schema=False)
+    def logout(request: Request):
+        security.revoke(request.cookies.get(COOKIE, ""))
+        response = JSONResponse({"status": "signed out"})
+        response.delete_cookie(COOKIE, samesite="strict", httponly=True,
+                               secure=security.remote or security.config.secure_cookie or request.url.scheme == "https")
         return response
 
     @app.get("/api/stats")
@@ -99,6 +202,22 @@ def create_app(config: Settings, demo_path: Path | None = None, demo_speed: floa
             raise HTTPException(status_code=404, detail="Alert not found")
         return item
 
+    @app.get("/api/export")
+    def export_queue(
+        request: Request, filters: Annotated[Filters, Depends()],
+        format: Literal["csv", "md", "json"] = "csv", limit: Annotated[int, Query(ge=1, le=2500)] = 1000,
+    ):
+        return PlainTextResponse(export_alerts(store(request), filters, format, limit),
+                                 media_type=EXPORT_TYPES[format],
+                                 headers={"Content-Disposition": f'attachment; filename="alerts.{format}"'})
+
+    @app.get("/api/trends/daily")
+    def get_daily(
+        request: Request, filters: Annotated[Filters, Depends()],
+        days: Annotated[int, Query(ge=1, le=3650)] = 30,
+    ) -> list[dict]:
+        return daily_trends(store(request), filters, days)
+
     @app.get("/api/alerts/{alert_id}")
     def get_detail(request: Request, alert_id: str) -> dict:
         return required(request, alert_id)
@@ -108,11 +227,11 @@ def create_app(config: Settings, demo_path: Path | None = None, demo_speed: floa
         return timeline(store(request), required(request, alert_id))
 
     @app.get("/api/alerts/{alert_id}/report")
-    def get_report(request: Request, alert_id: str, format: Literal["md", "json"] = "md"):
+    def get_report(request: Request, alert_id: str, format: Literal["md", "json", "csv"] = "md"):
         item = required(request, alert_id)
         return PlainTextResponse(
             report(store(request), item, format),
-            media_type="application/json" if format == "json" else "text/markdown",
+            media_type=EXPORT_TYPES[format],
             headers={"Content-Disposition": f'attachment; filename="alert-{item["id"]}.{format}"'},
         )
 
@@ -121,7 +240,8 @@ def create_app(config: Settings, demo_path: Path | None = None, demo_speed: floa
         if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
             raise HTTPException(status_code=415, detail="Expected application/json")
         try:
-            result = await asyncio.to_thread(patch_alert, store(request), alert_id, patch)
+            actor = security.config.username if security.config.enabled else "local analyst"
+            result = await asyncio.to_thread(patch_alert, store(request), alert_id, patch, actor)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if result is None:
@@ -203,4 +323,4 @@ def create_app(config: Settings, demo_path: Path | None = None, demo_speed: floa
 
 def source_finished(task: asyncio.Task) -> None:
     if not task.cancelled() and (exc := task.exception()):
-        LOG.error("collector_stopped", exc_info=(type(exc), exc, exc.__traceback__))
+        LOG.error("collector_stopped", extra={"reason": type(exc).__name__})

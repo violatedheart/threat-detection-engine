@@ -1,0 +1,20 @@
+services:
+  engine:
+    build: .
+    profiles: [logs]
+    network_mode: host
+    environment:
+      TDE_HOST: 127.0.0.1
+      TDE_RULES_DIR: /app/rules
+      TDE_INTEL_DIR: /var/lib/tde/intel
+      TDE_TAILS: '[{path: /hostlogs/auth.log, source: auth}]'
+      TDE_JOURNAL: '{enabled: false, fallback_auth: false}'
+      TDE_DASHBOARD_PASSWORD_HASH: "${TDE_DASHBOARD_PASSWORD_HASH:?Set the dashboard password hash}"
+    group_add:
+      - "${TDE_HOST_LOG_GID:-4}"
+    volumes:
+      - "${TDE_HOST_LOG_DIR:-/var/log}:/hostlogs:ro"
+      - engine-data:/var/lib/tde
+    command: ["python", "-B", "-m", "tde", "--config", "/app/config.production.yaml", "run", "--service", "--state-dir", "/var/lib/tde"]
+volumes:
+  engine-data:

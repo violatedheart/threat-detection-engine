@@ -1,12 +1,15 @@
 """Local indicators, optional reputation providers, and feed refresh."""
 
+import asyncio
+import csv
 import json
 import logging
 import re
 from collections import OrderedDict
 from dataclasses import dataclass
-from ipaddress import ip_address
-from time import monotonic
+from functools import lru_cache
+from ipaddress import ip_address, ip_network
+from time import monotonic, time
 from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -134,6 +137,15 @@ class Intel:
         self.next_check = 0.0
         self.cache: OrderedDict[tuple[str, str], tuple[float, Entry | None]] = OrderedDict()
         self.next_lookup = 0.0
+        self.geography = []
+        if config.geoip_file:
+            with config.geoip_file.open(encoding="utf-8", newline="") as source:
+                for index, entry in enumerate(csv.DictReader(source)):
+                    if index >= 8192:
+                        raise ValueError("offline GeoIP map exceeds 8192 entries")
+                    self.geography.append((ip_network(entry["network"]), entry["country"], entry["asn"]))
+            self.geography.sort(key=lambda row: row[0].prefixlen, reverse=True)
+        self.geo_lookup = lru_cache(maxsize=2048)(self.geo_lookup)
         self.refresh(strict=True)
 
     def refresh(self, strict: bool = False) -> None:
@@ -158,6 +170,8 @@ class Intel:
             LOG.warning("intel_reload_rejected", extra={"reason": str(exc)})
 
     def enrich(self, event: Event) -> None:
+        if self.geography and event.src_ip:
+            event.src_country, event.src_asn = self.geo_lookup(event.src_ip)
         for candidate in candidates(event):
             entries = self.entries.get((candidate.kind, candidate.value), [])
             if not entries and self.config.enable_remote_intel:
@@ -168,6 +182,13 @@ class Intel:
                          feed=entry.feed, field=candidate.field)
                 for entry in entries
             )
+
+    def geo_lookup(self, value: str) -> tuple[str | None, str | None]:
+        ip = ip_address(value)
+        for network, country, asn in self.geography:
+            if ip in network:
+                return country or None, asn or None
+        return None, None
 
     def remote(self, candidate: Candidate) -> Entry | None:
         now = monotonic()
@@ -209,3 +230,25 @@ class Intel:
         if len(self.cache) > 2048:
             self.cache.popitem(last=False)
         return entry
+
+
+def feed_ages(config: Settings) -> list[dict]:
+    result = []
+    for path in sorted(config.intel_dir.glob("*.json")):
+        try:
+            result.append({"name": path.stem, "age_seconds": max(0, int(time() - path.stat().st_mtime))})
+        except FileNotFoundError:
+            continue
+    return result
+
+
+async def feed_worker(config: Settings) -> None:
+    while config.intel_daily_fetch:
+        downloaded = config.intel_dir / "downloaded.json"
+        try:
+            if not downloaded.exists() or time() - downloaded.stat().st_mtime >= 86400:
+                await asyncio.to_thread(update_feed, config, True)
+                LOG.info("intel_feed_updated")
+        except (OSError, ValueError, RecursionError) as exc:
+            LOG.warning("intel_feed_refresh_failed", extra={"reason": type(exc).__name__})
+        await asyncio.sleep(3600)

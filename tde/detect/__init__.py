@@ -8,7 +8,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-from tde.config import Settings
+from tde.config import RuleOverride, Settings
 from tde.detect.behavior import Behavior
 from tde.detect.conditions import Predicate, compile_condition
 from tde.detect.windows import Windows, entity
@@ -73,10 +73,12 @@ class Rule(BaseModel):
             "off_hours": {"warmup": (1, 100000)},
             "rate": {"warmup": (1, 100000), "alpha": (0.01, 1), "z": (0.1, 100)},
             "beacon": {"samples": (3, 1024), "minimum_period": (1, 86400), "jitter": (0, 1)},
+            "new_origin": {"warmup": (1, 100000)},
+            "unusual_agent": {},
         }
         analytic = spec.get("analytic")
         if not isinstance(analytic, str) or analytic not in ranges:
-            raise ValueError("behavior requires off_hours, rate, or beacon analytic")
+            raise ValueError("unknown behavior analytic")
         allowed = ranges[analytic]
         if not spec.keys() <= allowed.keys() | {"analytic", "where"} or not self.group_by:
             raise ValueError("behavior has unknown settings or missing group_by")
@@ -93,13 +95,21 @@ def rule_paths(directory: Path) -> list[Path]:
     return sorted([*directory.glob("*.yaml"), *directory.glob("*.yml")])
 
 
-def load_rules(directory: Path) -> list[Rule]:
+def load_rules(directory: Path, overrides: dict[str, RuleOverride] | None = None) -> list[Rule]:
     """Read one rule per YAML file and reject duplicate IDs."""
     rules = []
     seen = set()
     for path in rule_paths(directory):
         try:
-            rule = Rule.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            rule = Rule.model_validate(data)
+            if overrides and rule.id in overrides:
+                changes = overrides[rule.id].model_dump(exclude_none=True)
+                state = rule.model_dump()
+                for field in {"count", "samples", "warmup", "z"} & changes.keys():
+                    state["detection"][field] = changes.pop(field)
+                state.update(changes)
+                rule = Rule.model_validate(state)
             if rule.id in seen:
                 raise ValueError(f"duplicate rule ID {rule.id}")
             seen.add(rule.id)
@@ -108,13 +118,15 @@ def load_rules(directory: Path) -> list[Rule]:
             raise ValueError(f"{path.name}: {exc}") from exc
     if not rules:
         raise ValueError(f"no YAML rules in {directory}")
+    if overrides and (unknown := overrides.keys() - seen):
+        raise ValueError("override refers to missing rules: " + ", ".join(sorted(unknown)))
     return rules
 
 
 class Detector:
     def __init__(self, config: Settings) -> None:
         self.config = config
-        self.rules = load_rules(config.rules_dir)
+        self.rules = load_rules(config.rules_dir, config.rule_overrides)
         self.windows = Windows(config.max_entity_keys, config.max_window_events)
         self.behavior = Behavior(config)
         self.signature = self.snapshot()
@@ -134,7 +146,7 @@ class Detector:
             if signature == self.signature:
                 return False
             self.signature = signature
-            rules = load_rules(self.config.rules_dir)
+            rules = load_rules(self.config.rules_dir, self.config.rule_overrides)
         except (ValueError, OSError) as exc:
             LOG.warning("rule_reload_rejected", extra={"reason": str(exc)})
             return False
@@ -175,6 +187,10 @@ class Detector:
                     return self.behavior.rate(rule, event, key)
                 case "beacon":
                     return self.behavior.beacon(rule, event, self.windows, key)
+                case "new_origin":
+                    return self.behavior.new_origin(rule, event, key)
+                case "unusual_agent":
+                    return self.behavior.unusual_agent(event)
         now = event.timestamp.timestamp()
         window = self.windows.get(rule.id, key, now, rule.window)
         if window is None:

@@ -1,0 +1,14 @@
+id: new-login-origin
+title: SSH login from a new origin
+description: A successful SSH login came from an IP, country, or ASN outside this user's recent baseline.
+severity: medium
+category: brute_force
+tags: [T1078]
+type: behavior
+logsource: auth
+group_by: [user]
+enabled: false
+detection:
+  analytic: new_origin
+  warmup: 3
+  where: {event_action: login, outcome: success}

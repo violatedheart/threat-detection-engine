@@ -1,0 +1,15 @@
+id: authorized-key-change
+title: SSH authorized keys changed
+description: File monitoring reported a successful write to an SSH authorized_keys file.
+severity: high
+category: other
+tags: [T1098.004]
+type: match
+logsource: '*'
+group_by: [host]
+enabled: false
+detection:
+  event_action: file_change
+  any:
+    - tags: tde_ssh_keys
+    - file_path: {contains: '/.ssh/authorized_keys'}

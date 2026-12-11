@@ -5,7 +5,7 @@ A local mini-SIEM that turns log events into prioritized alerts and investigatio
 ## Assumptions
 
 - One trusted analyst uses the dashboard and API on one machine. The default bind is loopback.
-- Linux with Python 3.11+ and GNU Make is the deployment target. The verification run used Windows and Python 3.12.
+- Linux, Windows, and macOS support Python 3.11+. Automated checks ran on Windows and Linux (WSL2).
 - Log timestamps drive replay, detection windows, incidents, and timelines. Naive timestamps and off-hours baselines use UTC.
 - HTTP ingestion requires an explicit key. The normal analysis pipeline uses local IOC files and SQLite.
 - The standalone generator uses a fixed UTC anchor. Demo startup uses a current anchor and a fresh database.
@@ -31,7 +31,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m tde run --demo
 ```
 
-On an offline machine, prepare the Python dependencies from a wheelhouse before starting. Runtime operation and dashboard assets are local. See [operations](docs/operations.md) for collection setup and optional integrations.
+On an offline machine, prepare the Python dependencies from a wheelhouse before starting. Runtime operation and dashboard assets are local. Set up day-to-day use through the [operations guide](docs/OPERATIONS.md).
 
 ## Architecture
 
@@ -72,6 +72,8 @@ python -m tde intel update
 python -m tde export ALERT_ID --format json --output report.json
 make test
 ```
+
+The production profile is `config.production.yaml`. Configure your own input paths, generate a dashboard password hash, enable only the notification channels you intend to use, and install a service using the platform steps in the operations guide. Demo mode uses its own SQLite database, local fixture intel, and active demo rules.
 
 `--speed 0` processes as fast as possible. Positive values multiply the clock speed and preserve elapsed event time. Pick **All time** in the dashboard for the fixed-date sample. Run a live collector and unpaced replay in separate sessions only when they use separate database paths. For the HTTP entry point, send logs to the running collector so they share one set of detection windows.
 
@@ -124,24 +126,24 @@ score = clamp(round(points), 0, 100)
 
 Severity points are Low 25, Medium 50, High 75, Critical 100. Asset criticality comes from the exact host name in `assets` or `asset_default`. The default confidence is 85. Intel reputation is a risk value from 0 to 100. Prior rules are distinct rule IDs already represented in the assigned incident within the correlation window. Priority bands are **Critical 85–100**, **High 68–84**, **Medium 45–67**, and **Low 0–44**.
 
-Related alerts share a source IP or host/user pair within the incident window. Host-only or user-only keys are used when stronger context is absent. A bridging alert can merge existing incidents. Deduplication uses the rule ID plus its entity tuple and rolls repeated matches into an occurrence count during the sliding cooldown. The timeline shows related alerts, events and IOC hits within ±15 minutes by source IP, user, or host, with the triggering event pinned into the result.
+Related alerts share a source IP or host/user pair within the incident window. Private, shared carrier, link-local, loopback, and unspecified source addresses require a matching host. Host-only or user-only keys are used when stronger context is absent. A bridging alert can merge existing incidents. Deduplication uses the rule ID plus its entity tuple and rolls repeated matches into an occurrence count during the sliding cooldown. The timeline shows incident alerts, same-host records, cross-host records sharing an unscoped source IP, and records from the same user when their host is unknown. Its ±15-minute window includes IOC hits and pins the triggering event into the result.
 
 The 24-hour delta compares alerts from the most recent 24 hours with those from the preceding 24 hours. Dashboard severity filters use the YAML severity. Priority is shown separately in the queue and investigation.
 
 ## Measured replay
 
-Three unpaced seed-42 replays into fresh SQLite WAL databases took **5.26 s, 5.35 s, and 5.00 s** on the Windows 11 verification host with Python 3.12.10. Median throughput was approximately **3,536 events/sec**. The measurement starts with pipeline initialization and ends after the final stored batch. It includes parsing, rule evaluation, enrichment, and SQLite commits. It excludes fixture generation, HTTP, browser rendering, and remote lookups.
+The current workload check used WSL2 x86-64 and Python 3.13.12 on the verification laptop. It measured pipeline startup through the last SQLite commit. Fixture generation, dashboard rendering, and network providers were outside this timing.
+
+| Trace | Events | Alerts | Events/sec | CPU, one core |
+| --- | ---: | ---: | ---: | ---: |
+| 24h of benign combined access and auth-format logs, production rules | 13,104 | 0 false positives | 6,051 | 40.9% |
+| Seed-42 staged detections, demo rules | 18,600 | 144 synthetic detections | 6,039 | 43.0% |
+
+Peak process RSS across both traces was **50.8 MiB**. Idle pipeline CPU over a five-second sample was **0.30% of one core**. These are fixture results from one WSL2 host. Reproduce them with `python tools/validate_workload.py` after setup. The verification also ran a login-protected transient systemd service, restarted it between two auth fixture lines, and checked that both appeared exactly once and a backup was created.
 
 The default demo mix was 44.4% brute force, 24.3% malware, 17.4% web attack, 11.8% reconnaissance, and 2.1% other. The top-four percentages use all 144 alerts as their denominator.
 
-## Limitations
-
-- One process owns event-time state. Restarting clears in-memory windows, activity baselines, and remote lookup cache. A late event for an already newer entity window is stored but does not rewind it.
-- UDP syslog and collector polling are best effort. Tail offsets are in memory. Copy-truncate detection can miss a truncate-and-refill that grows beyond the previous offset between polls.
-- SQLite and dead-letter files grow with use. There is no automatic retention, multi-user authentication, or RBAC. For a deployment beyond loopback, put the engine behind a trusted authentication and TLS boundary.
-- Some analytics need tuning. Rate baselines learn completed active buckets after warm-up, inferred off-hours baselines use observed UTC login hours, and periodic health traffic can resemble beaconing. Allowlist or suppress appropriate test and service traffic.
-- Timeline queries return up to 350 nearby events and 350 related alerts. The API indicates truncation.
-- Optional providers are best effort and rate limited per process. Local feeds remain the primary intel source.
+See [operating limits](docs/LIMITATIONS.md) for restart behavior, collector and alert coverage, platform validation, and local retention boundaries.
 
 ## Repository layout
 

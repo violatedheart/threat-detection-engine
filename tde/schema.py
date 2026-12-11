@@ -32,6 +32,8 @@ class Event(BaseModel):
     user: str | None = None
     src_ip: str | None = None
     src_port: int | None = Field(default=None, ge=0, le=65535)
+    src_country: str | None = None
+    src_asn: str | None = None
     dst_ip: str | None = None
     dst_port: int | None = Field(default=None, ge=0, le=65535)
     dst_domain: str | None = None
@@ -39,6 +41,7 @@ class Event(BaseModel):
     parent_process: str | None = None
     command_line: str | None = None
     file_hash: str | None = None
+    file_path: str | None = None
     url: str | None = None
     http_method: str | None = None
     http_status: int | None = Field(default=None, ge=100, le=599)

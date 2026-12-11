@@ -22,6 +22,12 @@ weights:
   correlation: 9
 allowlist: []
 suppressions: []
+learning_days: 0
+rule_overrides: {}
+notifications:
+  telegram: {enabled: false}
+  email: {enabled: false}
+  webhook: {enabled: false}
 privileged_users: [root, admin, administrator]
 baseline_hours:
   admin: [8, 18]

@@ -1,0 +1,13 @@
+id: unusual-admin-agent
+title: Unusual administrator user-agent
+description: A request to a configured admin path used a user-agent outside the configured normal patterns.
+severity: low
+category: reconnaissance
+tags: []
+type: behavior
+logsource: web
+group_by: [src_ip]
+enabled: false
+detection:
+  analytic: unusual_agent
+  where: {url: {exists: true}, user_agent: {exists: true}}

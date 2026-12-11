@@ -1,0 +1,11 @@
+# Limitations
+
+- TDE is a single-machine, single-writer engine. SQLite persists alerts, checkpoints, analyst actions, baselines, and pending notifications. Short detection windows remain in memory and restart empty.
+- File collection handles complete lines and accessible uncompressed rotations. Copy-truncate cannot recover writes that the log rotator itself discards between copy and truncation. Compressed or deleted generations need separate recovery. Journal coverage depends on journal retention, selector configuration, and readable cursors.
+- Windows and macOS support files from local exporters. They require a source with adequate event coverage and a stable export lifecycle. Windows task and macOS agent start at user sign-in. Native restart tests ran on Windows and WSL, and macOS manager execution needs platform validation.
+- Alert heuristics depend on the quality and visibility of collected logs. The benchmark uses controlled fixtures and is not an estimate of a production false-positive rate or recall. GeoIP only applies when a matching offline mapping is available.
+- Aggregate history retains counts by day, severity, category, priority, and status. Entity searches use retained alert records. Expired raw events referenced by retained alerts leave a minimal normalized summary for the evidence link.
+- Dashboard authentication supports one analyst account. Sessions expire at restart. Remote operation requires an explicit bind flag, dashboard authentication, trusted host names and HTTPS; provision and maintain TLS separately.
+- Telegram, SMTP, webhooks and free-feed HTTP transport require operator-enabled settings and reachable endpoints. Retry is at least once when a provider accepts a message but its acknowledgement is lost. Digest messages can summarize multiple alerts. The verification run used test transports and did not send real messages.
+- Backup size protection applies to SQLite maintenance, with the existing SQLite/metadata floor and free disk required for VACUUM. Store backups on a separate protected destination when disk failure is part of the threat model.
+- Simulated blocks, allowlist actions and observations are analyst records. Production packet filtering, endpoint response, and multi-user incident orchestration remain outside this engine.

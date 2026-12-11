@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-COPY pyproject.toml config.yaml ./
+COPY pyproject.toml config.yaml config.production.yaml ./
 COPY tde ./tde
 COPY rules ./rules
 COPY data/intel ./data/intel

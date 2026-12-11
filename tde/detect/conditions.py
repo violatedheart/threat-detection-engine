@@ -45,6 +45,11 @@ def field_condition(field: str, spec: object) -> Predicate:
         raise ValueError(f"{field}: expected a single operator")
     operator, operand = next(iter(spec.items()))
     match operator:
+        case "gte":
+            if type(operand) not in (int, float):
+                raise ValueError("gte needs a number")
+            return lambda event: any(type(value) in (int, float) and value >= operand
+                                     for value in values(event, field))
         case "exists":
             if not isinstance(operand, bool):
                 raise ValueError("exists needs a boolean")

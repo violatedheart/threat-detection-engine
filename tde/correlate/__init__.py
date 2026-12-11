@@ -2,19 +2,43 @@
 
 import sqlite3
 from datetime import timedelta
+from ipaddress import IPv6Address, ip_address, ip_network
 from uuid import uuid4
 
 from tde.schema import Event, iso_utc
 
+HOST_SCOPED_NETWORKS = tuple(
+    ip_network(network)
+    for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+)
+
+
+def host_scoped_source_ip(source_ip: str) -> bool:
+    """Return whether the address needs host context to identify a source."""
+    try:
+        address = ip_address(source_ip)
+    except ValueError:
+        return True
+    if isinstance(address, IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return (
+        address.is_loopback or address.is_link_local or address.is_unspecified
+        or any(address in network for network in HOST_SCOPED_NETWORKS)
+    )
+
 
 def incident_keys(event: Event) -> list[tuple[str, str]]:
     keys = []
+    host = event.host.casefold() if event.host else None
     if event.src_ip:
-        keys.append(("src_ip", event.src_ip))
-    if event.host and event.user:
-        keys.append(("host_user", f"{event.host.casefold()}\x00{event.user.casefold()}"))
-    if not keys and event.host:
-        keys.append(("host", event.host.casefold()))
+        if not host_scoped_source_ip(event.src_ip):
+            keys.append(("src_ip", event.src_ip))
+        elif host:
+            keys.append(("host_src_ip", f"{host}\x00{event.src_ip}"))
+    if host and event.user:
+        keys.append(("host_user", f"{host}\x00{event.user.casefold()}"))
+    if not keys and host:
+        keys.append(("host", host))
     if not keys and event.user:
         keys.append(("user", event.user.casefold()))
     return keys

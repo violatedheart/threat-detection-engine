@@ -1,13 +1,17 @@
 """Read dashboard data and manage the analyst workflow."""
 
+import csv
+import io
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, model_validator
 
+from tde.alert import suppression_entity
+from tde.correlate import host_scoped_source_ip
 from tde.detect import Severity
 from tde.schema import iso_utc, utc_now
 from tde.store import Store
@@ -23,7 +27,8 @@ TIMELINE_LIMIT = 350
 class Filters(BaseModel):
     severity: Severity | None = None
     status: Status | None = None
-    hours: int = Field(24, ge=0, le=720)
+    hours: int = Field(24, ge=0, le=8760)
+    search: str | None = Field(None, max_length=120)
 
 
 class ResponseAction(BaseModel):
@@ -37,17 +42,23 @@ class AlertPatch(BaseModel):
     status: Status | None = None
     note: str | None = Field(default=None, min_length=1, max_length=4000)
     action: ResponseAction | None = None
+    suppress_similar: bool = False
+    suppress_until: date | None = None
 
     @model_validator(mode="after")
     def has_change(self) -> "AlertPatch":
         if self.status is None and self.note is None and self.action is None:
             raise ValueError("supply a status, note, or simulated action")
+        if self.suppress_similar and self.status != "false_positive":
+            raise ValueError("similar-alert suppression needs a false positive status")
+        if self.suppress_until and (not self.suppress_similar or self.suppress_until < utc_now().date()):
+            raise ValueError("supply a current or future suppression expiry date")
         return self
 
 
 def alert_doc(row) -> dict:
     doc = dict(row)
-    for key in ("tags", "factors"):
+    for key in ("tags", "factors", "evidence"):
         doc[key] = json.loads(doc[key])
     doc.pop("fingerprint", None)
     return doc
@@ -60,6 +71,11 @@ def where(filters: Filters, time_range: bool = True) -> tuple[str, list]:
         if value := getattr(filters, field):
             terms.append(f"{field}=?")
             params.append(value)
+    if filters.search and (text := filters.search.strip()):
+        terms.append("(" + " OR ".join(
+            f"instr(lower(coalesce({column},'')), lower(?))>0" for column in ("src_ip", "user", "host")
+        ) + ")")
+        params.extend([text] * 3)
     if filters.hours and time_range:
         now = utc_now()
         terms.append("ts BETWEEN ? AND ?")
@@ -92,12 +108,19 @@ def stats(store: Store, filters: Filters) -> dict:
             SELECT count(*), coalesce(sum(priority IN ('high', 'critical')), 0)
             FROM alerts WHERE {predicate}
         """, params).fetchone()
-        delta = db.execute(f"""
-            SELECT coalesce(sum(CASE WHEN ts>=? THEN 1 ELSE -1 END),0)
+        recent, previous = db.execute(f"""
+            SELECT coalesce(sum(ts>=?),0), coalesce(sum(ts<?),0)
             FROM alerts WHERE {base} AND ts>=? AND ts<=?
-        """, [today, *base_params, yesterday, iso_utc(now)]).fetchone()[0]
-        count = db.execute("SELECT count(*) FROM events").fetchone()[0]
-        malformed = db.execute("SELECT value FROM counters WHERE key='malformed'").fetchone()
+        """, [today, today, *base_params, yesterday, iso_utc(now)]).fetchone()
+        previous_data = previous or db.execute(
+            "SELECT 1 FROM events WHERE ts>=? AND ts<? LIMIT 1", (yesterday, today)
+        ).fetchone()
+        delta = recent - previous if previous_data else None
+        count = db.execute("""
+            SELECT (SELECT count(*) FROM events WHERE archived=0)
+                 + (SELECT coalesce(sum(total),0) FROM daily_counts WHERE kind='events')
+        """).fetchone()[0]
+        counters = dict(db.execute("SELECT key, value FROM counters"))
         buckets = dict(db.execute(f"""
             SELECT substr(ts, 1, 13), count(*) FROM alerts WHERE {predicate} AND ts>=? AND ts<=?
             GROUP BY substr(ts, 1, 13)
@@ -107,8 +130,9 @@ def stats(store: Store, filters: Filters) -> dict:
         ))
     return {
         "total_alerts": total, "delta_24h": delta, "high_risk_alerts": high,
-        "events_analyzed": count, "malformed": malformed[0] if malformed else 0,
-        "over_time": [{"time": iso_utc(start + timedelta(hours=i)),
+        "events_analyzed": count, "malformed": counters.get("malformed", 0),
+        "suppressed": counters.get("suppressed", 0),
+        "over_time": [{"time": iso_utc(start + timedelta(hours=i)), "partial": i == 23,
                        "count": buckets.get(iso_utc(start + timedelta(hours=i))[:13], 0)}
                       for i in range(24)],
         "top_types": [{"category": key, "count": value, "percent": round(value / total * 100, 1)}
@@ -135,15 +159,27 @@ def detail(store: Store, alert_id: str) -> dict | None:
             "SELECT ts, prior_status, status FROM status_history WHERE alert_id=? ORDER BY id",
             (alert_id,),
         )]
+        result["suppressions"] = [dict(row) for row in db.execute(
+            "SELECT created_at, expires FROM analyst_suppressions WHERE alert_id=?", (alert_id,),
+        )]
         return result
 
 
 def timeline(store: Store, alert: dict) -> dict:
     stamp = datetime.fromisoformat(alert["ts"])
     bounds = [iso_utc(stamp - timedelta(minutes=15)), iso_utc(stamp + timedelta(minutes=15))]
-    identities = [(name, alert[name]) for name in ("src_ip", "user", "host") if alert[name]]
-    predicate = " OR ".join(f"{name}=?" for name, _ in identities) or "0=1"
-    params = [value for _, value in identities]
+    context = []
+    params = []
+    if alert["host"]:
+        context.append("host=?")
+        params.append(alert["host"])
+    if alert["src_ip"] and not host_scoped_source_ip(alert["src_ip"]):
+        context.append("src_ip=?")
+        params.append(alert["src_ip"])
+    if alert["user"]:
+        context.append("(user=? AND (host IS NULL OR host=''))")
+        params.append(alert["user"])
+    predicate = " OR ".join(context) or "0=1"
     with store.connect() as db:
         db.execute("BEGIN")
         events = db.execute(f"""
@@ -173,29 +209,50 @@ def timeline(store: Store, alert: dict) -> dict:
     }
 
 
-def patch_alert(store: Store, alert_id: str, patch: AlertPatch) -> dict | None:
+def patch_alert(store: Store, alert_id: str, patch: AlertPatch, actor: str = "local analyst") -> dict | None:
     stamp = iso_utc(utc_now())
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        old = db.execute("SELECT status FROM alerts WHERE id=?", (alert_id,)).fetchone()
+        old = db.execute("SELECT * FROM alerts WHERE id=?", (alert_id,)).fetchone()
         if old is None:
             return None
+        audit = []
         if patch.status and patch.status != old["status"]:
             if patch.status not in TRANSITIONS[old["status"]]:
                 raise ValueError(f"Cannot change {old['status']} to {patch.status}")
             db.execute("UPDATE alerts SET status=? WHERE id=?", (patch.status, alert_id))
             db.execute("INSERT INTO status_history(alert_id, ts, prior_status, status) VALUES (?,?,?,?)",
                        (alert_id, stamp, old["status"], patch.status))
+            audit.append(("status_change", {"before": old["status"], "after": patch.status}))
         if patch.note:
             db.execute("INSERT INTO notes(alert_id, ts, body) VALUES (?, ?, ?)",
                        (alert_id, stamp, patch.note))
+            audit.append(("note_added", {}))
         if patch.action:
             db.execute("INSERT INTO actions(alert_id, ts, type, ip) VALUES (?, ?, ?, ?)",
                        (alert_id, stamp, patch.action.type, str(patch.action.ip)))
+            audit.append(("simulated_action", {"action": patch.action.type, "ip": str(patch.action.ip)}))
+        if patch.suppress_similar:
+            scope = suppression_entity(old["host"], old["user"], old["src_ip"])
+            if scope is None:
+                raise ValueError("this alert has no stable suppression entity")
+            db.execute("""
+                INSERT INTO analyst_suppressions VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(rule_id, entity) DO UPDATE SET expires=excluded.expires,
+                created_at=excluded.created_at, alert_id=excluded.alert_id
+            """, (old["rule_id"], scope, patch.suppress_until.isoformat() if patch.suppress_until else None,
+                  stamp, alert_id))
+            audit.append(("suppression_created", {"rule_id": old["rule_id"],
+                          "expires": patch.suppress_until.isoformat() if patch.suppress_until else None}))
+        db.executemany("""
+            INSERT INTO analyst_audit(ts, actor, operation, alert_id, details) VALUES (?, ?, ?, ?, ?)
+        """, [(stamp, actor, operation, alert_id, json.dumps(data)) for operation, data in audit])
     return detail(store, alert_id)
 
 
 def report(store: Store, alert: dict, fmt: str) -> str:
+    if fmt == "csv":
+        return alerts_csv([alert])
     history = timeline(store, alert)
     if fmt == "json":
         return json.dumps({"alert": alert, "timeline": history}, ensure_ascii=False, indent=2) + "\n"
@@ -247,3 +304,53 @@ def report(store: Store, alert: dict, fmt: str) -> str:
     # JSON encodes newlines, so raw evidence cannot close its Markdown code fence.
     lines.extend(section("Raw events", ["```json", json.dumps(raw, indent=2), "```"]))
     return "\n".join(lines) + "\n"
+
+
+EXPORT_FIELDS = ("id", "ts", "title", "description", "severity", "priority", "score",
+                 "status", "src_ip", "user", "host", "incident_id", "occurrences")
+EXPORT_TYPES = {"csv": "text/csv", "md": "text/markdown", "json": "application/json"}
+
+
+def spreadsheet_cell(value: object) -> object:
+    if isinstance(value, str) and value.lstrip(" \r\n\t").startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def alerts_csv(alerts: list[dict]) -> str:
+    destination = io.StringIO(newline="")
+    writer = csv.writer(destination)
+    writer.writerow(EXPORT_FIELDS)
+    writer.writerows([spreadsheet_cell(alert[key]) for key in EXPORT_FIELDS] for alert in alerts)
+    return destination.getvalue()
+
+
+def export_alerts(store: Store, filters: Filters, fmt: str, limit: int) -> str:
+    alerts = list_alerts(store, filters, limit, 0)["items"]
+    if fmt == "csv":
+        return alerts_csv(alerts)
+    if fmt == "json":
+        return json.dumps(alerts, indent=2, ensure_ascii=False) + "\n"
+    # Keep user-derived text inside a literal JSON code fence.
+    fence = chr(96) * 3
+    return f"# Alert report\n\n{fence}json\n{json.dumps(alerts, indent=2, ensure_ascii=False)}\n{fence}\n"
+
+
+def daily_trends(store: Store, filters: Filters, days: int) -> list[dict]:
+    today = utc_now().date()
+    start = today - timedelta(days=days - 1)
+    terms, params = where(filters, time_range=False)
+    archive = "0=1" if filters.search and filters.search.strip() else terms
+    archive_params = [] if archive == "0=1" else params
+    with store.connect() as db:
+        rows = db.execute(f"""
+            SELECT day, sum(total) AS value FROM (
+                SELECT substr(ts,1,10) AS day, count(*) AS total FROM alerts WHERE {terms} AND ts>=?
+                    GROUP BY substr(ts,1,10)
+                UNION ALL
+                SELECT day, total FROM daily_counts WHERE kind='alerts' AND {archive} AND day>=?
+            ) GROUP BY day
+        """, [*params, start.isoformat(), *archive_params, start.isoformat()])
+        counts = {row["day"]: row["value"] for row in rows}
+    labels = [(start + timedelta(days=offset)).isoformat() for offset in range(days)]
+    return [{"time": day, "count": counts.get(day, 0)} for day in labels]

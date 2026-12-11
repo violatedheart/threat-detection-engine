@@ -1,24 +1,36 @@
 """Follow rotated files or accept optional loopback UDP syslog."""
 
 import asyncio
+import hashlib
+import json
 import logging
 import os
+import re
+import shutil
+import stat
 from pathlib import Path
 from typing import BinaryIO
 
-from tde.collect import Pipeline
-from tde.config import Tail
+from tde.collect import Checkpoint, Collected, Pipeline
+from tde.config import Journal, Tail
+from tde.schema import utc_now
 
 LOG = logging.getLogger(__name__)
+BLOCK = 65536
+ANCHOR_BYTES = 64
 
 
-def identity(stat: os.stat_result) -> tuple[int, int]:
-    return stat.st_dev, stat.st_ino
+def identity(stat: os.stat_result) -> str:
+    return f"{stat.st_dev}:{stat.st_ino}"
 
 
 def open_rotatable(path: Path) -> BinaryIO:
     if os.name != "nt":
-        return path.open("rb")
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise OSError("log source must be a regular file")
+        return os.fdopen(fd, "rb", buffering=0)
     import _winapi
     import msvcrt
 
@@ -30,74 +42,215 @@ def open_rotatable(path: Path) -> BinaryIO:
     except OSError:
         _winapi.CloseHandle(handle)
         raise
-    return os.fdopen(fd, "rb")
+    return os.fdopen(fd, "rb", buffering=0)
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def boundary(file: BinaryIO, offset: int) -> bytes:
+    size = min(ANCHOR_BYTES, offset)
+    file.seek(offset - size)
+    data = file.read(size)
+    file.seek(offset)
+    return data
+
+
+def rotated_paths(path: Path) -> list[Path]:
+    """List common uncompressed logrotate names from oldest to newest."""
+    candidates = []
+    with os.scandir(path.parent) as siblings:
+        for sibling in siblings:
+            if not sibling.name.startswith(path.name):
+                continue
+            suffix = sibling.name[len(path.name):]
+            if re.fullmatch(r"[.-]\d+(?:[-_.]\d+)*", suffix) and sibling.is_file(follow_symlinks=False):
+                candidates.append((sibling.stat().st_mtime_ns, sibling.name, Path(sibling.path)))
+    return [candidate[2] for candidate in sorted(candidates)]
+
+
+def open_generation(path: Path, saved: Checkpoint | None, initial_end: bool) -> tuple[BinaryIO, Path]:
+    """Resume an available inode, or recover a copy-truncate archive by its boundary."""
+    current = open_rotatable(path)
+    if not saved:
+        if initial_end:
+            current.seek(0, os.SEEK_END)
+        return current, path
+    stat = os.fstat(current.fileno())
+    if (identity(stat) == saved.generation and stat.st_size >= saved.offset
+            and digest(boundary(current, saved.offset)) == saved.marker):
+        return current, path
+    current.seek(0)
+    for rotated in reversed(rotated_paths(path)):
+        try:
+            candidate = open_rotatable(rotated)
+        except OSError:
+            continue
+        stat = os.fstat(candidate.fileno())
+        inode_match = identity(stat) == saved.generation
+        if stat.st_size >= saved.offset and (inode_match or saved.offset > 0):
+            if digest(boundary(candidate, saved.offset)) == saved.marker:
+                current.close()
+                return candidate, rotated
+        candidate.close()
+    LOG.info("tail_started_new_generation", extra={"path": str(path)})
+    return current, path
+
+
+def next_generation(path: Path, archive: Path, generation: str) -> Path:
+    chain = [*rotated_paths(path), path]
+    if archive == path:
+        for candidate in chain[:-1]:
+            try:
+                if identity(candidate.stat()) == generation:
+                    archive = candidate
+                    break
+            except FileNotFoundError:
+                continue
+        else:
+            return path
+    return chain[chain.index(archive) + 1] if archive in chain else path
 
 
 async def tail_file(config: Tail, pipeline: Pipeline) -> None:
-    """Track inode replacements and copy-truncate rotations without unbounded buffering."""
+    """Commit complete records and byte checkpoints together in SQLite."""
+    source = f"file:{config.path}"
+    saved = await asyncio.to_thread(pipeline.checkpoint, source)
     file = None
-    first_open = True
-    prefix = b""
+    initial = saved is None
+    archive = config.path
     limit = pipeline.config.max_line_bytes + 2
+    pending = b""
+    rolling = b""
     oversized = False
 
-    async def send(raw: bytes) -> None:
-        await pipeline.submit((raw.decode("utf-8", errors="replace"), config.source))
+    async def submit(offset: int, marker: bytes, raw: bytes | None = None, error: str | None = None) -> None:
+        nonlocal saved
+        saved = Checkpoint(source, generation, offset, digest(marker))
+        text = raw.decode("utf-8", errors="replace") if raw is not None else None
+        await pipeline.submit(Collected(text, config.source, saved, config.host, error))
 
     try:
         while True:
             try:
-                stat = config.path.stat()
-            except FileNotFoundError:
-                stat = None
-                first_open = False
-            except OSError:
-                LOG.warning("tail_stat_failed", extra={"path": str(config.path)})
-                stat = None
-            if file is None and stat:
-                try:
-                    file = open_rotatable(config.path)
-                except OSError:
-                    await asyncio.sleep(0.5)
-                    continue
-                if first_open and not config.from_start:
-                    file.seek(0, os.SEEK_END)
-                first_open = False
-            if file is not None:
+                if file is None:
+                    file, archive = open_generation(config.path, saved, initial and not config.from_start)
+                    initial = False
+                    generation = identity(os.fstat(file.fileno()))
+                    rolling = boundary(file, file.tell())
+                    await submit(file.tell(), rolling)
+                offset = file.tell()
                 opened = os.fstat(file.fileno())
-                replaced = stat is not None and identity(stat) != identity(opened)
-                truncated = opened.st_size < file.tell()
-                if truncated:
-                    file.seek(0)
-                    prefix, oversized = b"", False
-                chunk = file.read(65536)
-                if chunk:
-                    parts = chunk.split(b"\n")
-                    for part in parts[:-1]:
-                        if oversized or len(prefix) + len(part) > limit:
-                            await pipeline.submit(("x" * limit, config.source))
-                        else:
-                            await send(prefix + part)
-                        prefix, oversized = b"", False
-                    part = parts[-1]
-                    oversized = oversized or len(prefix) + len(part) > limit
-                    if not oversized:
-                        prefix += part
-                    await asyncio.sleep(0)
-                    continue
-                if replaced:
-                    if oversized:
-                        await pipeline.submit(("x" * limit, config.source))
-                    elif prefix:
-                        await send(prefix)
+                if opened.st_size < offset or boundary(file, offset) != rolling:
                     file.close()
                     file = None
-                    prefix, oversized = b"", False
+                    pending, oversized = b"", False
                     continue
+                chunk = file.read(BLOCK)
+                if chunk:
+                    segments = chunk.split(b"\n")
+                    for part in segments[:-1]:
+                        offset += len(part) + 1
+                        rolling = (rolling + part + b"\n")[-ANCHOR_BYTES:]
+                        oversized = oversized or len(pending) + len(part) > limit
+                        await submit(offset, rolling, pending + part[:max(0, limit - len(pending))],
+                                     "record is too large" if oversized else None)
+                        pending, oversized = b"", False
+                    part = segments[-1]
+                    rolling = (rolling + part)[-ANCHOR_BYTES:]
+                    oversized = oversized or len(pending) + len(part) > limit
+                    pending += part[:max(0, limit - len(pending))]
+                    await asyncio.sleep(0)
+                    continue
+                current = config.path.stat()
+                if identity(current) != generation:
+                    if pending or oversized:
+                        await submit(offset, rolling, pending, "record is too large" if oversized else None)
+                    successor = next_generation(config.path, archive, generation)
+                    file.close()
+                    file = None
+                    pending, oversized = b"", False
+                    file = open_rotatable(successor)
+                    archive = successor
+                    generation = identity(os.fstat(file.fileno()))
+                    rolling = b""
+                    await submit(0, rolling)
+                    continue
+            except FileNotFoundError:
+                initial = False
+            except OSError:
+                LOG.warning("tail_read_failed", extra={"path": str(config.path)})
+                if file is not None:
+                    file.close()
+                    file = None
+                pending, oversized = b"", False
+                await asyncio.sleep(0.75)
             await asyncio.sleep(0.25)
     finally:
         if file is not None:
             file.close()
+
+
+async def follow_journal(config: Journal, pipeline: Pipeline) -> None:
+    executable = shutil.which("journalctl")
+    if not executable:
+        LOG.error("journalctl_unavailable")
+        return
+    key = "journald:" + ",".join(sorted(set(config.units)))
+    base = [executable, "--no-pager", "--output=json",
+            "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_HOSTNAME,_COMM,_SYSTEMD_UNIT"]
+    for unit in config.units:
+        base.append(f"--unit={unit}")
+    initial = await asyncio.to_thread(pipeline.checkpoint, key)
+    if initial is None and not config.from_start:
+        marker = Checkpoint(key, "initial-time", marker=f"@{utc_now().timestamp():.6f}")
+        await pipeline.submit(Collected(None, "journal", marker))
+        await pipeline.drain()
+    while True:
+        saved = await asyncio.to_thread(pipeline.checkpoint, key)
+        position = ["--no-tail"]
+        if saved:
+            position.append(f"--since={saved.marker}" if saved.generation == "initial-time"
+                            else f"--after-cursor={saved.generation}")
+        process = await asyncio.create_subprocess_exec(
+            *base, "--follow", *position, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, limit=BLOCK,
+        )
+        try:
+            assert process.stdout is not None
+            while True:
+                try:
+                    line = await process.stdout.readuntil(b"\n")
+                except asyncio.IncompleteReadError:
+                    break
+                except asyncio.LimitOverrunError as exc:
+                    await process.stdout.readexactly(exc.consumed)
+                    while True:
+                        try:
+                            await process.stdout.readuntil(b"\n")
+                            break
+                        except asyncio.LimitOverrunError as chunk:
+                            await process.stdout.readexactly(chunk.consumed)
+                        except asyncio.IncompleteReadError:
+                            break
+                    await pipeline.submit(Collected("", "journal", error="journal record is too large"))
+                    continue
+                raw = line.decode("utf-8", errors="replace")
+                try:
+                    cursor = json.loads(raw)["__CURSOR"]
+                    if not isinstance(cursor, str) or not cursor:
+                        raise ValueError("missing journal cursor")
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    await pipeline.submit(Collected(raw, "journal", error="invalid journal cursor"))
+                    continue
+                await pipeline.submit(Collected(raw, "journal", Checkpoint(key, cursor)))
+        finally:
+            if process.returncode is None:
+                process.terminate()
+                await process.wait()
+        LOG.warning("journal_stream_stopped")
+        await asyncio.sleep(5)
 
 
 class SyslogProtocol(asyncio.DatagramProtocol):
