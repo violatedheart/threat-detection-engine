@@ -149,13 +149,13 @@ def timeline(store: Store, alert: dict) -> dict:
         events = db.execute(f"""
             SELECT id, ts, doc FROM events
             WHERE ts BETWEEN ? AND ? AND ({predicate} OR id=?)
-            ORDER BY id=? DESC, abs(unixepoch(ts)-unixepoch(?)), id LIMIT ?
+            ORDER BY id=? DESC, abs(julianday(ts)-julianday(?)), id LIMIT ?
         """, [*bounds, *params, alert["event_id"], alert["event_id"], alert["ts"],
               TIMELINE_LIMIT + 1]).fetchall()
         related = db.execute(f"""
             SELECT * FROM alerts WHERE ts BETWEEN ? AND ? AND id<>?
               AND (incident_id=? OR {predicate})
-            ORDER BY abs(unixepoch(ts)-unixepoch(?)), id LIMIT ?
+            ORDER BY abs(julianday(ts)-julianday(?)), id LIMIT ?
         """, [*bounds, alert["id"], alert["incident_id"], *params, alert["ts"],
               TIMELINE_LIMIT + 1]).fetchall()
 
