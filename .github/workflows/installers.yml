@@ -40,7 +40,7 @@ jobs:
       - name: Bundle the desktop app
         run: >-
           python -m PyInstaller --noconfirm --clean --onedir --windowed
-          --name "Threat Detection Engine" --specpath build
+          --name "Threat Detection Engine"
           --osx-bundle-identifier io.github.violatedheart.threat-detection-engine
           --add-data "config.yaml:." --add-data "rules:rules" --collect-data tde.web
           --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl
