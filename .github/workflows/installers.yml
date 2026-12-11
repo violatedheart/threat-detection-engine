@@ -1,0 +1,131 @@
+name: Desktop installers
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            platform: windows-x64
+          - os: macos-15
+            platform: macos-arm64
+          - os: macos-15-intel
+            platform: macos-x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Read the project version
+        id: version
+        shell: bash
+        run: |
+          python -c 'import tomllib; print("version=" + tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])' >> "$GITHUB_OUTPUT"
+      - run: python -m pip install -e ".[dev]" "pyinstaller==6.22.3"
+      - run: python -m ruff check .
+      - run: python -m pytest -q
+      - name: Bundle the desktop app
+        run: >-
+          python -m PyInstaller --noconfirm --clean --onedir --windowed
+          --name "Threat Detection Engine" --specpath build
+          --osx-bundle-identifier io.github.violatedheart.threat-detection-engine
+          --add-data "config.yaml:." --add-data "rules:rules" --collect-data tde.web
+          --hidden-import uvicorn.loops.asyncio --hidden-import uvicorn.protocols.http.h11_impl
+          --hidden-import uvicorn.lifespan.on installers/desktop.py
+      - name: Build and test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TDE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $compiler "/DAppVersion=$env:TDE_VERSION" installers/windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = Resolve-Path "release/threat-detection-engine-$env:TDE_VERSION-windows-x64-setup.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'tde-installed'
+          $setup = Start-Process -FilePath $installer.Path -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installDir + '"')
+          ) -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode) { exit $setup.ExitCode }
+          $app = Start-Process -FilePath (Join-Path $installDir 'Threat Detection Engine.exe') `
+            -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
+          if ($app.ExitCode) { exit $app.ExitCode }
+      - name: Build and test the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TDE_VERSION: ${{ steps.version.outputs.version }}
+          TDE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          stage="$RUNNER_TEMP/tde-dmg-root"
+          mount="$RUNNER_TEMP/tde-mounted"
+          mkdir -p "$stage" "$mount" release
+          app="Threat Detection Engine.app"
+          ditto "dist/$app" "$stage/$app"
+          ln -s /Applications "$stage/Applications"
+          disk="release/threat-detection-engine-$TDE_VERSION-$TDE_PLATFORM.dmg"
+          hdiutil create -volname "Threat Detection Engine" -srcfolder "$stage" -format UDZO "$disk"
+          hdiutil attach "$disk" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/$app"
+          "$mount/$app/Contents/MacOS/Threat Detection Engine" --self-test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ matrix.platform }}
+          path: release/threat-detection-engine-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: release
+      - name: Publish the tested installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          tag="v$version"
+          cd release
+          windows="threat-detection-engine-$version-windows-x64-setup.exe"
+          silicon="threat-detection-engine-$version-macos-arm64.dmg"
+          intel="threat-detection-engine-$version-macos-x64.dmg"
+          sha256sum "$windows" "$silicon" "$intel" > SHA256SUMS.txt
+          cat > "$RUNNER_TEMP/tde-release-notes.md" <<'NOTES'
+          This release adds desktop installers with Python and the dashboard bundled.
+
+          - **Windows 64-bit** Run the setup executable, then open Threat Detection Engine from Start.
+          - **Mac with Apple Silicon** Download the `macos-arm64.dmg`. On an **Intel Mac**, use `macos-x64.dmg`. Open the disk image and drag the app to Applications.
+
+          Choose a dashboard password on first launch and sign in as **analyst**. Use **Quit** in the launcher to stop the engine.
+
+          The Windows installer is unsigned. The macOS app is ad-hoc signed and is not Apple-notarized. SHA-256 hashes for the installers are in `SHA256SUMS.txt`.
+          NOTES
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Threat Detection Engine $tag" --notes-file "$RUNNER_TEMP/tde-release-notes.md" \
+            "$windows" "$silicon" "$intel" SHA256SUMS.txt

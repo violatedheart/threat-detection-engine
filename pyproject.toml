@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "threat-detection-engine"
-version = "1.0.0"
+version = "1.0.1"
 description = "Local defensive event analysis and investigation"
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "pydantic>=2.9,<3", "PyYAML>=6,<7"]

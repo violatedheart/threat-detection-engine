@@ -10,6 +10,19 @@ A local monitoring and investigation tool for Windows, Linux, and macOS. It read
 
 ## First run
 
+### Install without Python
+
+Get the installer for your computer from the [latest release](https://github.com/violatedheart/threat-detection-engine/releases/latest).
+
+- **Windows 64-bit** Run the setup executable and open **Threat Detection Engine** from the Start menu.
+- **macOS** Open the disk image for your Mac's chip (Apple Silicon or Intel), drag **Threat Detection Engine** to Applications, and open it.
+
+Choose a dashboard password on the first launch. The app opens the local dashboard in your browser. Sign in as **analyst** with that password. Use **Quit** in the launcher to stop the local engine.
+
+The Windows installer is unsigned and the macOS app is not Apple-notarized. Your operating system may show a publisher verification prompt.
+
+### Run from the source ZIP
+
 Extract the ZIP, open a terminal in the extracted `threat-detection-engine` folder, and use Python 3.11 or newer.
 
 **Windows PowerShell**

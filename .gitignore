@@ -5,3 +5,6 @@ __pycache__/
 *.egg-info/
 data/runtime/
 .env
+/build/
+/dist/
+/release/
