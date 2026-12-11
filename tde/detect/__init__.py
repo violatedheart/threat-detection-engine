@@ -95,13 +95,29 @@ def rule_paths(directory: Path) -> list[Path]:
     return sorted([*directory.glob("*.yaml"), *directory.glob("*.yml")])
 
 
-def load_rules(directory: Path, overrides: dict[str, RuleOverride] | None = None) -> list[Rule]:
-    """Read one rule per YAML file and reject duplicate IDs."""
-    rules = []
-    seen = set()
+def _read_rule_sources(directory: Path) -> dict[Path, bytes]:
+    sources = {}
     for path in rule_paths(directory):
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            sources[path] = path.read_bytes()
+        except OSError as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+    return sources
+
+
+def load_rules(directory: Path, overrides: dict[str, RuleOverride] | None = None) -> list[Rule]:
+    """Read one rule per YAML file and reject duplicate IDs."""
+    return _validate_rules(directory, _read_rule_sources(directory), overrides)
+
+
+def _validate_rules(
+    directory: Path, sources: dict[Path, bytes], overrides: dict[str, RuleOverride] | None,
+) -> list[Rule]:
+    rules = []
+    seen = set()
+    for path, source in sources.items():
+        try:
+            data = yaml.safe_load(source.decode("utf-8"))
             rule = Rule.model_validate(data)
             if overrides and rule.id in overrides:
                 changes = overrides[rule.id].model_dump(exclude_none=True)
@@ -114,7 +130,7 @@ def load_rules(directory: Path, overrides: dict[str, RuleOverride] | None = None
                 raise ValueError(f"duplicate rule ID {rule.id}")
             seen.add(rule.id)
             rules.append(rule)
-        except (OSError, ValueError, TypeError, RecursionError, yaml.YAMLError) as exc:
+        except (ValueError, TypeError, RecursionError, yaml.YAMLError) as exc:
             raise ValueError(f"{path.name}: {exc}") from exc
     if not rules:
         raise ValueError(f"no YAML rules in {directory}")
@@ -126,14 +142,11 @@ def load_rules(directory: Path, overrides: dict[str, RuleOverride] | None = None
 class Detector:
     def __init__(self, config: Settings) -> None:
         self.config = config
-        self.rules = load_rules(config.rules_dir, config.rule_overrides)
+        self._last_checked_sources = _read_rule_sources(config.rules_dir)
+        self.rules = _validate_rules(config.rules_dir, self._last_checked_sources, config.rule_overrides)
         self.windows = Windows(config.max_entity_keys, config.max_window_events)
         self.behavior = Behavior(config)
-        self.signature = self.snapshot()
         self.next_check = 0.0
-
-    def snapshot(self) -> tuple:
-        return tuple((path.name, path.stat().st_mtime_ns) for path in rule_paths(self.config.rules_dir))
 
     def refresh(self) -> bool:
         """Swap in a validated snapshot and retain the last good rules on error."""
@@ -142,11 +155,11 @@ class Detector:
             return False
         self.next_check = now + 1
         try:
-            signature = self.snapshot()
-            if signature == self.signature:
+            sources = _read_rule_sources(self.config.rules_dir)
+            if sources == self._last_checked_sources:
                 return False
-            self.signature = signature
-            rules = load_rules(self.config.rules_dir, self.config.rule_overrides)
+            self._last_checked_sources = sources
+            rules = _validate_rules(self.config.rules_dir, sources, self.config.rule_overrides)
         except (ValueError, OSError) as exc:
             LOG.warning("rule_reload_rejected", extra={"reason": str(exc)})
             return False

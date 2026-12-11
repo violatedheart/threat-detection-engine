@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from os import utime
 from pathlib import Path
 
 from tde.config import Settings
@@ -40,10 +41,16 @@ def test_hot_reload_atomic(tmp_path):
     path.write_text(rule)
     detector = Detector(Settings(rules_dir=tmp_path))
     new = tmp_path / "new.yaml"
-    new.write_text("broken: true")
+    corrected = rule.replace("id: privileged-user", "id: new-rule").encode("utf-8")
+    new.write_bytes(b"broken: true\n".ljust(len(corrected)))
+    before = new.stat()
     assert not detector.refresh()
     assert len(detector.rules) == 1
-    new.write_text(rule.replace("id: privileged-user", "id: new-rule"))
+
+    new.write_bytes(corrected)
+    utime(new, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = new.stat()
+    assert (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)
     detector.next_check = 0
     assert detector.refresh()
     assert detect(detector, "auth", event_action="useradd") == {"privileged-user", "new-rule"}
