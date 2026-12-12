@@ -3,6 +3,9 @@
 A local monitoring and investigation tool for Windows, Linux, and macOS. It reads the logs you connect, detects activity worth investigating, and keeps alert evidence, timelines, and analyst notes in SQLite. Response actions are simulations recorded in the database.
 
 [![Download v1.0.0 ZIP](https://img.shields.io/badge/Download%20v1.0.0%20ZIP-0B5FCC?style=for-the-badge&logo=github&logoColor=white)](https://github.com/violatedheart/threat-detection-engine/releases/download/v1.0.0/threat-detection-engine.zip)
+[![Download Windows 64-bit installer v1.0.1](https://img.shields.io/badge/Windows%20x64-v1.0.1-0B5FCC?style=for-the-badge)](https://github.com/violatedheart/threat-detection-engine/releases/download/v1.0.1/threat-detection-engine-1.0.1-windows-x64-setup.exe)
+[![Download Mac Apple Silicon installer v1.0.1](https://img.shields.io/badge/macOS%20Apple%20Silicon-v1.0.1-0B5FCC?style=for-the-badge)](https://github.com/violatedheart/threat-detection-engine/releases/download/v1.0.1/threat-detection-engine-1.0.1-macos-arm64.dmg)
+[![Download Mac Intel installer v1.0.1](https://img.shields.io/badge/macOS%20Intel-v1.0.1-0B5FCC?style=for-the-badge)](https://github.com/violatedheart/threat-detection-engine/releases/download/v1.0.1/threat-detection-engine-1.0.1-macos-x64.dmg)
 
 ![Security overview dashboard with alert totals, an hourly chart, source health, and recent alerts](docs/dashboard-preview.png)
 
